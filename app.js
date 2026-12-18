@@ -1211,6 +1211,739 @@ function inicializarFechaReporte() {
 
 
 
+    // =================================================================
+    // PANEL DE DASHBOARD: CONTROL DE REGISTRO DE CALIFICATIVOS
+    // Solo visible para roles con permiso 'evaluacion-ver-auxiliares' o Admin
+    // =================================================================
+    window.dashSupState = {
+        cargando: false,
+        idPeriodoSeleccionado: '',
+        periodos: [],
+        seccionesOrdenadas: [],
+        asignaciones: [],
+        docentesMap: new Map(),
+        alumnosPorSeccion: new Map(),
+        competenciasPorCurso: new Map(),
+        cursosEvaluados: []
+    };
+
+    /**
+     * Descarga todos los registros en bloques de 1,000 para evitar el límite de Supabase
+     */
+    async function obtenerTodosRegistrosPaginados(crearConsulta, paso = 1000) {
+        let resultados = [];
+        let desde = 0;
+
+        while (true) {
+            const { data, error } = await crearConsulta().range(desde, desde + paso - 1);
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+
+            resultados = resultados.concat(data);
+            if (data.length < paso) break;
+            desde += paso;
+        }
+
+        return resultados;
+    }
+
+    /**
+     * Evita problemas visuales si un nombre tiene comillas o símbolos especiales
+     */
+    function escaparHtmlDash(texto) {
+        return String(texto ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    /**
+     * Ordena secciones por nivel, grado (numérico) y nombre de sección
+     */
+    function ordenarSeccionesDash(a, b) {
+        const compNivel = String(a.nivel || '').localeCompare(String(b.nivel || ''), 'es');
+        if (compNivel !== 0) return compNivel;
+
+        const compGrado = String(a.grado || '').localeCompare(String(b.grado || ''), 'es', { numeric: true });
+        if (compGrado !== 0) return compGrado;
+
+        return String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es');
+    }
+
+    /**
+     * Función principal: valida permiso, descarga metadatos y arma el panel
+     */
+    async function cargarDashboardSupervisionNotas(forzarRecarga = false) {
+        const contenedor = document.getElementById('dashboard-supervision-notas');
+        if (!contenedor) return;
+
+        const esAdmin = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const puedeVisualizar = esAdmin || (window.misPermisosUsuario || []).includes('evaluacion-ver-auxiliares');
+
+        // Si el rol no tiene permiso, el panel no se muestra
+        if (!puedeVisualizar) {
+            contenedor.innerHTML = '';
+            contenedor.style.display = 'none';
+            return;
+        }
+
+        if (window.dashSupState.cargando && !forzarRecarga) return;
+        window.dashSupState.cargando = true;
+        contenedor.style.display = 'block';
+
+        // Conservar los filtros elegidos si el usuario pulsa "Actualizar"
+        const periodoPrevio = document.getElementById('dash-sup-periodo')?.value || window.dashSupState.idPeriodoSeleccionado || '';
+        const nivelPrevio = document.getElementById('dash-sup-nivel')?.value || '';
+        const seccionPrevia = document.getElementById('dash-sup-seccion')?.value || '';
+        const estadoPrevio = document.getElementById('dash-sup-estado')?.value || '';
+
+        contenedor.innerHTML = `
+            <div class="card shadow-soft" style="padding: 24px; text-align: center; color: #475569; font-weight: 600;">
+                Cargando avance de registro de calificativos...
+            </div>
+        `;
+
+        try {
+            // 1. Obtener Año Académico Vigente (si aún no está en memoria)
+            if (!window.evalAnioActivo) {
+                const { data: anioReg, error: errAnio } = await supabaseClient
+                    .from('anio_academico')
+                    .select('*')
+                    .eq('estado', 'ACTIVO')
+                    .single();
+                if (errAnio) throw errAnio;
+                window.evalAnioActivo = anioReg;
+            }
+
+            const anioActivo = window.evalAnioActivo;
+
+            // 2. Descargar Periodos y todos los Cursos Asignados del año
+            const [resPeriodos, asignaciones] = await Promise.all([
+                supabaseClient
+                    .from('periodos_evaluacion')
+                    .select('id_periodo, nombre_periodo, activo, fecha_inicio')
+                    .eq('id_anio', anioActivo.id_anio)
+                    .order('fecha_inicio', { ascending: true }),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('cursos_asignados')
+                        .select(`
+                            id_asignacion, id_curso, id_sec, id_usu, id_anio,
+                            cursos (nombre_curso, abreviatura),
+                            secciones (id_sec, nivel, grado, nombre_sec, id_anio)
+                        `)
+                        .eq('id_anio', anioActivo.id_anio)
+                        .order('id_asignacion', { ascending: true })
+                )
+            ]);
+
+            if (resPeriodos.error) throw resPeriodos.error;
+
+            const periodos = resPeriodos.data || [];
+            if (periodos.length === 0) {
+                contenedor.innerHTML = `
+                    <div class="card shadow-soft" style="padding: 24px; text-align: center; color: #64748b;">
+                        No hay periodos de evaluación configurados para el año lectivo ${escaparHtmlDash(anioActivo.nombre_anio || '')}.
+                    </div>
+                `;
+                return;
+            }
+
+            if (!asignaciones || asignaciones.length === 0) {
+                contenedor.innerHTML = `
+                    <div class="card shadow-soft" style="padding: 24px; text-align: center; color: #64748b;">
+                        No se encontraron cursos asignados a secciones en el año lectivo ${escaparHtmlDash(anioActivo.nombre_anio || '')}.
+                    </div>
+                `;
+                return;
+            }
+
+            // Extraer listas únicas de secciones, cursos y docentes
+            const mapaSecciones = new Map();
+            const setCursos = new Set();
+            const setDocentes = new Set();
+
+            asignaciones.forEach(a => {
+                if (a.secciones && a.id_sec != null) {
+                    mapaSecciones.set(String(a.id_sec), {
+                        id_sec: String(a.id_sec),
+                        nivel: a.secciones.nivel || 'Sin nivel',
+                        grado: a.secciones.grado || '',
+                        nombre_sec: a.secciones.nombre_sec || ''
+                    });
+                }
+                if (a.id_curso != null) setCursos.add(a.id_curso);
+                if (a.id_usu != null) setDocentes.add(a.id_usu);
+            });
+
+            const seccionesOrdenadas = Array.from(mapaSecciones.values()).sort(ordenarSeccionesDash);
+            const idsSecciones = Array.from(mapaSecciones.keys());
+            const idsCursos = Array.from(setCursos);
+            const idsDocentes = Array.from(setDocentes);
+
+            // 3. Descargar matrículas activas, competencias y nombres de docentes
+            const [matriculas, competencias] = await Promise.all([
+                idsSecciones.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('matriculas')
+                            .select('id_est, id_sec')
+                            .eq('estado', 'ACTIVO')
+                            .in('id_sec', idsSecciones)
+                            .order('id_est', { ascending: true })
+                            .order('id_sec', { ascending: true })
+                    )
+                    : Promise.resolve([]),
+                idsCursos.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('competencias')
+                            .select('id_competencia, id_curso')
+                            .in('id_curso', idsCursos)
+                            .order('id_competencia', { ascending: true })
+                    )
+                    : Promise.resolve([])
+            ]);
+
+            // Los nombres de docentes se cargan aparte para no bloquear el panel si alguna regla de lectura restringe 'usuarios'
+            const docentesMap = new Map();
+            if (idsDocentes.length > 0) {
+                try {
+                    const { data: docsData, error: errDocs } = await supabaseClient
+                        .from('usuarios')
+                        .select('id_usu, nombre_completo')
+                        .in('id_usu', idsDocentes);
+                    if (!errDocs && docsData) {
+                        docsData.forEach(d => docentesMap.set(String(d.id_usu), d.nombre_completo || ''));
+                    } else if (errDocs) {
+                        console.warn("No se pudieron obtener los nombres de docentes:", errDocs.message);
+                    }
+                } catch (eDoc) {
+                    console.warn("Aviso al leer docentes:", eDoc.message);
+                }
+            }
+
+            // Agrupar estudiantes activos por sección
+            const alumnosPorSeccion = new Map();
+            matriculas.forEach(m => {
+                const kSec = String(m.id_sec);
+                if (!alumnosPorSeccion.has(kSec)) alumnosPorSeccion.set(kSec, new Set());
+                alumnosPorSeccion.get(kSec).add(String(m.id_est));
+            });
+
+            // Agrupar competencias por curso
+            const competenciasPorCurso = new Map();
+            competencias.forEach(c => {
+                const kCurso = String(c.id_curso);
+                if (!competenciasPorCurso.has(kCurso)) competenciasPorCurso.set(kCurso, new Set());
+                competenciasPorCurso.get(kCurso).add(String(c.id_competencia));
+            });
+
+            // Guardar en memoria global del panel
+            window.dashSupState.periodos = periodos;
+            window.dashSupState.seccionesOrdenadas = seccionesOrdenadas;
+            window.dashSupState.asignaciones = asignaciones;
+            window.dashSupState.docentesMap = docentesMap;
+            window.dashSupState.alumnosPorSeccion = alumnosPorSeccion;
+            window.dashSupState.competenciasPorCurso = competenciasPorCurso;
+
+            // Elegir el periodo: conservar previo si existe; si no, el activo; si no, el primero
+            let idPeriodoInicial = '';
+            if (periodoPrevio && periodos.some(p => String(p.id_periodo) === String(periodoPrevio))) {
+                idPeriodoInicial = String(periodoPrevio);
+            } else {
+                const periodoActivo = periodos.find(p => p.activo === true) || periodos[0];
+                idPeriodoInicial = String(periodoActivo.id_periodo);
+            }
+            window.dashSupState.idPeriodoSeleccionado = idPeriodoInicial;
+
+            // Niveles únicos para el filtro
+            const nivelesUnicos = [...new Set(seccionesOrdenadas.map(s => s.nivel))].sort((a, b) => a.localeCompare(b, 'es'));
+
+            // 4. Construir la estructura fija del panel con los filtros
+            contenedor.innerHTML = `
+                <div class="card shadow-soft" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; box-sizing: border-box;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <span class="material-symbols-outlined" style="font-size: 26px; color: #29438F;">fact_check</span>
+                            <div>
+                                <h3 style="margin: 0; font-size: 1.08rem; color: #1e293b; text-transform: uppercase; font-weight: 700;">
+                                    Control de Registro de Calificativos (${escaparHtmlDash(anioActivo.nombre_anio || '')})
+                                </h3>
+                                <p style="margin: 2px 0 0 0; font-size: 0.82rem; color: #64748b;">
+                                    Cursos con notas al 100% y cursos pendientes por periodo y sección
+                                </p>
+                            </div>
+                        </div>
+                        <button type="button" id="btn-actualizar-dash-sup" class="btn-primary" onclick="cargarDashboardSupervisionNotas(true)" style="height: 36px; padding: 0 14px; font-size: 0.82rem; font-weight: 600; background: #29438F; border-color: #29438F; display: inline-flex; align-items: center; gap: 6px;">
+                            <span class="material-symbols-outlined" style="font-size: 18px;">refresh</span> Actualizar
+                        </button>
+                    </div>
+
+                    <!-- Filtros -->
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; background: #f8fafc; padding: 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 18px;">
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Periodo</label>
+                            <select id="dash-sup-periodo" class="input-style" onchange="cargarNotasPeriodoDashboard(this.value)" style="height: 38px; font-weight: 600;">
+                                ${periodos.map(p => `
+                                    <option value="${escaparHtmlDash(p.id_periodo)}" ${String(p.id_periodo) === idPeriodoInicial ? 'selected' : ''}>
+                                        ${escaparHtmlDash(p.nombre_periodo)}${p.activo ? ' (Activo)' : ''}
+                                    </option>
+                                `).join('')}
+                            </select>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Nivel</label>
+                            <select id="dash-sup-nivel" class="input-style" onchange="onCambiarNivelDashSup()" style="height: 38px; font-weight: 600;">
+                                <option value="">Todos los niveles</option>
+                                ${nivelesUnicos.map(n => `
+                                    <option value="${escaparHtmlDash(n)}" ${n === nivelPrevio ? 'selected' : ''}>${escaparHtmlDash(n)}</option>
+                                `).join('')}
+                            </select>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Sección</label>
+                            <select id="dash-sup-seccion" class="input-style" onchange="renderizarDashboardSupervisionNotas()" style="height: 38px; font-weight: 600;"></select>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Mostrar</label>
+                            <select id="dash-sup-estado" class="input-style" onchange="renderizarDashboardSupervisionNotas()" style="height: 38px; font-weight: 600;">
+                                <option value="" ${estadoPrevio === '' ? 'selected' : ''}>Todos los cursos</option>
+                                <option value="PENDIENTES" ${estadoPrevio === 'PENDIENTES' ? 'selected' : ''}>Solo faltan registrar</option>
+                                <option value="COMPLETOS" ${estadoPrevio === 'COMPLETOS' ? 'selected' : ''}>Solo 100% completos</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- Tarjetas de resumen global -->
+                    <div id="dash-sup-kpis" style="margin-bottom: 18px;"></div>
+
+                    <!-- Lista detallada por sección -->
+                    <div id="dash-sup-lista"></div>
+                </div>
+            `;
+
+            poblarSelectSeccionesDashSup(nivelPrevio, seccionPrevia);
+
+            // 5. Descargar calificaciones del periodo elegido y calcular avance
+            await cargarNotasPeriodoDashboard(idPeriodoInicial);
+
+        } catch (err) {
+            console.error("Error en cargarDashboardSupervisionNotas:", err);
+            contenedor.innerHTML = `
+                <div class="card shadow-soft" style="padding: 20px; border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; border-radius: 10px;">
+                    <strong>Error al cargar el control de registro de notas:</strong> ${escaparHtmlDash(err.message)}
+                </div>
+            `;
+        } finally {
+            window.dashSupState.cargando = false;
+        }
+    }
+
+    /**
+     * Actualiza el desplegable de secciones según el nivel elegido
+     */
+    function poblarSelectSeccionesDashSup(nivelFiltro = '', valorConservar = '') {
+        const selectSec = document.getElementById('dash-sup-seccion');
+        if (!selectSec) return;
+
+        const filtradas = window.dashSupState.seccionesOrdenadas.filter(s => !nivelFiltro || s.nivel === nivelFiltro);
+        const existePrevio = valorConservar && filtradas.some(s => s.id_sec === valorConservar);
+
+        selectSec.innerHTML = '<option value="">Todas las secciones</option>' +
+            filtradas.map(s => `
+                <option value="${escaparHtmlDash(s.id_sec)}" ${existePrevio && s.id_sec === valorConservar ? 'selected' : ''}>
+                    ${escaparHtmlDash(s.nivel)} · ${escaparHtmlDash(s.grado)} "${escaparHtmlDash(s.nombre_sec)}"
+                </option>
+            `).join('');
+    }
+
+    function onCambiarNivelDashSup() {
+        const nivel = document.getElementById('dash-sup-nivel')?.value || '';
+        poblarSelectSeccionesDashSup(nivel, '');
+        renderizarDashboardSupervisionNotas();
+    }
+
+    /**
+     * Descarga (paginado) las calificaciones del periodo elegido y evalúa qué cursos están al 100%
+     */
+    async function cargarNotasPeriodoDashboard(idPeriodo) {
+        const elPeriodo = document.getElementById('dash-sup-periodo');
+        const btnAct = document.getElementById('btn-actualizar-dash-sup');
+        const elLista = document.getElementById('dash-sup-lista');
+        const elKpis = document.getElementById('dash-sup-kpis');
+
+        if (!idPeriodo || !elLista) return;
+        window.dashSupState.idPeriodoSeleccionado = String(idPeriodo);
+
+        if (elPeriodo) elPeriodo.disabled = true;
+        if (btnAct) btnAct.disabled = true;
+        if (elKpis) elKpis.innerHTML = '';
+        elLista.innerHTML = `
+            <div style="padding: 24px; text-align: center; color: #475569; font-weight: 600; background: #f8fafc; border-radius: 10px; border: 1px solid #e2e8f0;">
+                Calculando el avance del periodo seleccionado...
+            </div>
+        `;
+
+        try {
+            const calificaciones = await obtenerTodosRegistrosPaginados(() =>
+                supabaseClient
+                    .from('calificaciones')
+                    .select('id_asignacion, id_est, id_competencia, id_escala')
+                    .eq('id_periodo', idPeriodo)
+                    .order('id_nota', { ascending: true })
+            );
+
+            // Índice rápido de asignaciones para validar estudiante activo y competencia vigente
+            const asigMap = new Map();
+            window.dashSupState.asignaciones.forEach(a => asigMap.set(String(a.id_asignacion), a));
+
+            // Estructura: id_asignacion -> (id_competencia -> Set de id_est calificados)
+            const notasPorAsigYComp = new Map();
+
+            calificaciones.forEach(n => {
+                if (!n.id_escala || String(n.id_escala).trim() === '') return;
+
+                const idAsig = String(n.id_asignacion);
+                const asig = asigMap.get(idAsig);
+                if (!asig) return;
+
+                const alumnosSet = window.dashSupState.alumnosPorSeccion.get(String(asig.id_sec));
+                const compsSet = window.dashSupState.competenciasPorCurso.get(String(asig.id_curso));
+                const idEst = String(n.id_est);
+                const idComp = String(n.id_competencia);
+
+                if (!alumnosSet || !alumnosSet.has(idEst)) return;
+                if (!compsSet || !compsSet.has(idComp)) return;
+
+                if (!notasPorAsigYComp.has(idAsig)) notasPorAsigYComp.set(idAsig, new Map());
+                const mapComps = notasPorAsigYComp.get(idAsig);
+                if (!mapComps.has(idComp)) mapComps.set(idComp, new Set());
+                mapComps.get(idComp).add(idEst);
+            });
+
+            // Evaluar cada curso asignado
+            const cursosEvaluados = window.dashSupState.asignaciones.map(asig => {
+                const idAsig = String(asig.id_asignacion);
+                const idSec = String(asig.id_sec);
+                const idCurso = String(asig.id_curso);
+                const sec = asig.secciones || {};
+
+                const alumnosSet = window.dashSupState.alumnosPorSeccion.get(idSec) || new Set();
+                const compsSet = window.dashSupState.competenciasPorCurso.get(idCurso) || new Set();
+                const totalAlumnos = alumnosSet.size;
+                const totalCompetencias = compsSet.size;
+                const totalEsperado = totalAlumnos * totalCompetencias;
+
+                let notasRegistradas = 0;
+                let competenciasCompletas = 0;
+
+                if (totalEsperado > 0) {
+                    const mapComps = notasPorAsigYComp.get(idAsig) || new Map();
+                    compsSet.forEach(idComp => {
+                        const alumnosCalificados = mapComps.get(idComp)?.size || 0;
+                        notasRegistradas += alumnosCalificados;
+                        if (alumnosCalificados >= totalAlumnos) competenciasCompletas++;
+                    });
+                }
+
+                let estado = 'SIN_INICIAR';
+                let porcentaje = 0;
+
+                if (totalAlumnos === 0) {
+                    estado = 'SIN_ALUMNOS';
+                } else if (totalCompetencias === 0) {
+                    estado = 'SIN_COMPETENCIAS';
+                } else if (notasRegistradas >= totalEsperado) {
+                    estado = 'COMPLETO';
+                    porcentaje = 100;
+                } else if (notasRegistradas > 0) {
+                    estado = 'EN_PROGRESO';
+                    // Evita mostrar 100% por redondeo si todavía falta alguna nota
+                    porcentaje = Math.min(99.9, Math.floor((notasRegistradas / totalEsperado) * 1000) / 10);
+                }
+
+                const docenteNombre = window.dashSupState.docentesMap.get(String(asig.id_usu)) || 'Docente no disponible';
+
+                return {
+                    idAsig,
+                    idSec,
+                    nivel: sec.nivel || 'Sin nivel',
+                    grado: sec.grado || '',
+                    nombreSec: sec.nombre_sec || '',
+                    nombreCurso: asig.cursos?.nombre_curso || `Curso #${idCurso}`,
+                    docenteNombre,
+                    totalAlumnos,
+                    totalCompetencias,
+                    competenciasCompletas,
+                    totalEsperado,
+                    notasRegistradas,
+                    faltantes: Math.max(0, totalEsperado - notasRegistradas),
+                    porcentaje,
+                    estado
+                };
+            });
+
+            window.dashSupState.cursosEvaluados = cursosEvaluados;
+            renderizarDashboardSupervisionNotas();
+
+        } catch (err) {
+            console.error("Error al cargar calificaciones del periodo en Dashboard:", err);
+            elLista.innerHTML = `
+                <div style="padding: 16px; border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; border-radius: 8px; font-size: 0.88rem;">
+                    No se pudieron calcular los calificativos de este periodo: ${escaparHtmlDash(err.message)}
+                </div>
+            `;
+        } finally {
+            if (elPeriodo) elPeriodo.disabled = false;
+            if (btnAct) btnAct.disabled = false;
+        }
+    }
+
+    /**
+     * Dibuja los indicadores globales y las tarjetas por sección
+     */
+    function renderizarDashboardSupervisionNotas() {
+        const elKpis = document.getElementById('dash-sup-kpis');
+        const elLista = document.getElementById('dash-sup-lista');
+        if (!elKpis || !elLista) return;
+
+        const nivelFiltro = document.getElementById('dash-sup-nivel')?.value || '';
+        const seccionFiltro = document.getElementById('dash-sup-seccion')?.value || '';
+        const estadoFiltro = document.getElementById('dash-sup-estado')?.value || '';
+
+        // 1. Filtrar por Nivel y Sección para los totales de los KPIs
+        const cursosAmbito = window.dashSupState.cursosEvaluados.filter(c => {
+            if (nivelFiltro && c.nivel !== nivelFiltro) return false;
+            if (seccionFiltro && c.idSec !== seccionFiltro) return false;
+            return true;
+        });
+
+        const evaluables = cursosAmbito.filter(c => c.estado !== 'SIN_ALUMNOS' && c.estado !== 'SIN_COMPETENCIAS');
+        const totalCursos = evaluables.length;
+        const totalCompletos = evaluables.filter(c => c.estado === 'COMPLETO').length;
+        const totalEnProgreso = evaluables.filter(c => c.estado === 'EN_PROGRESO').length;
+        const totalSinIniciar = evaluables.filter(c => c.estado === 'SIN_INICIAR').length;
+        const totalPendientes = totalEnProgreso + totalSinIniciar;
+
+        const sumEsperado = evaluables.reduce((acc, c) => acc + c.totalEsperado, 0);
+        const sumRegistrado = evaluables.reduce((acc, c) => acc + c.notasRegistradas, 0);
+
+        const pctCursosCompletos = totalCursos > 0
+            ? (totalCompletos === totalCursos ? 100 : Math.min(99.9, Math.floor((totalCompletos / totalCursos) * 1000) / 10))
+            : 0;
+        const pctNotasGlobal = sumEsperado > 0
+            ? (sumRegistrado >= sumEsperado ? 100 : Math.min(99.9, Math.floor((sumRegistrado / sumEsperado) * 1000) / 10))
+            : 0;
+
+        elKpis.innerHTML = `
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px;">
+                <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px; text-align: center;">
+                    <div style="font-size: 0.7rem; font-weight: 700; color: #1e3a8a; text-transform: uppercase;">Cursos Evaluables</div>
+                    <div style="font-size: 1.55rem; font-weight: 800; color: #1e3a8a; margin: 2px 0;">${totalCursos}</div>
+                    <div style="font-size: 0.74rem; color: #3b82f6; font-weight: 600;">En la selección actual</div>
+                </div>
+                <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 12px; text-align: center;">
+                    <div style="font-size: 0.7rem; font-weight: 700; color: #15803d; text-transform: uppercase;">100% Registrados</div>
+                    <div style="font-size: 1.55rem; font-weight: 800; color: #15803d; margin: 2px 0;">${totalCompletos}</div>
+                    <div style="font-size: 0.74rem; color: #16a34a; font-weight: 600;">${pctCursosCompletos}% de los cursos</div>
+                </div>
+                <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px; text-align: center;">
+                    <div style="font-size: 0.7rem; font-weight: 700; color: #b91c1c; text-transform: uppercase;">Faltan Registrar</div>
+                    <div style="font-size: 1.55rem; font-weight: 800; color: #b91c1c; margin: 2px 0;">${totalPendientes}</div>
+                    <div style="font-size: 0.74rem; color: #991b1b; font-weight: 600;">${totalEnProgreso} en progreso · ${totalSinIniciar} sin iniciar</div>
+                </div>
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; text-align: center;">
+                    <div style="font-size: 0.7rem; font-weight: 700; color: #334155; text-transform: uppercase;">Avance Total Notas</div>
+                    <div style="font-size: 1.55rem; font-weight: 800; color: #0f172a; margin: 2px 0;">${pctNotasGlobal}%</div>
+                    <div style="font-size: 0.74rem; color: #64748b; font-weight: 600;">${sumRegistrado} / ${sumEsperado} calificativos</div>
+                </div>
+            </div>
+            <div style="width: 100%; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                <div style="width: ${pctNotasGlobal}%; height: 100%; background: ${pctNotasGlobal === 100 ? '#16a34a' : '#29438F'}; transition: width 0.3s ease;"></div>
+            </div>
+        `;
+
+        // 2. Agrupar cursos por sección
+        const gruposPorSeccion = new Map();
+        cursosAmbito.forEach(c => {
+            if (!gruposPorSeccion.has(c.idSec)) {
+                gruposPorSeccion.set(c.idSec, {
+                    idSec: c.idSec,
+                    nivel: c.nivel,
+                    grado: c.grado,
+                    nombre_sec: c.nombreSec,
+                    totalAlumnos: c.totalAlumnos,
+                    cursos: []
+                });
+            }
+            gruposPorSeccion.get(c.idSec).cursos.push(c);
+        });
+
+        const seccionesArray = Array.from(gruposPorSeccion.values()).sort(ordenarSeccionesDash);
+
+        // 3. Construir tarjetas por sección
+        let htmlSecciones = '';
+
+        seccionesArray.forEach(sec => {
+            const completos = sec.cursos
+                .filter(c => c.estado === 'COMPLETO')
+                .sort((a, b) => a.nombreCurso.localeCompare(b.nombreCurso, 'es'));
+
+            const pendientes = sec.cursos
+                .filter(c => c.estado === 'EN_PROGRESO' || c.estado === 'SIN_INICIAR')
+                .sort((a, b) => a.porcentaje - b.porcentaje || a.nombreCurso.localeCompare(b.nombreCurso, 'es'));
+
+            const sinConfigurar = sec.cursos
+                .filter(c => c.estado === 'SIN_ALUMNOS' || c.estado === 'SIN_COMPETENCIAS')
+                .sort((a, b) => a.nombreCurso.localeCompare(b.nombreCurso, 'es'));
+
+            // Aplicar el filtro "Mostrar"
+            if (estadoFiltro === 'PENDIENTES' && pendientes.length === 0) return;
+            if (estadoFiltro === 'COMPLETOS' && completos.length === 0) return;
+
+            const secEsperado = sec.cursos.reduce((acc, c) => acc + c.totalEsperado, 0);
+            const secRegistrado = sec.cursos.reduce((acc, c) => acc + c.notasRegistradas, 0);
+            const secPct = secEsperado > 0
+                ? (secRegistrado >= secEsperado ? 100 : Math.min(99.9, Math.floor((secRegistrado / secEsperado) * 1000) / 10))
+                : 0;
+
+            const mostrarCompletos = (estadoFiltro === '' || estadoFiltro === 'COMPLETOS') && completos.length > 0;
+            const mostrarPendientes = (estadoFiltro === '' || estadoFiltro === 'PENDIENTES') && pendientes.length > 0;
+            const mostrarSinConfig = estadoFiltro === '' && sinConfigurar.length > 0;
+
+            const bloqueCompletosHtml = mostrarCompletos ? `
+                <div style="margin-top: 12px;">
+                    <div style="font-size: 0.76rem; font-weight: 700; color: #15803d; text-transform: uppercase; margin-bottom: 6px; display: flex; align-items: center; gap: 5px;">
+                        <span class="material-symbols-outlined" style="font-size: 16px;">check_circle</span>
+                        Cursos completos al 100% (${completos.length})
+                    </div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px;">
+                        ${completos.map(c => `
+                            <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                                <div style="min-width: 0;">
+                                    <div style="font-size: 0.83rem; font-weight: 700; color: #14532d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escaparHtmlDash(c.nombreCurso)}">
+                                        ${escaparHtmlDash(c.nombreCurso)}
+                                    </div>
+                                    <div style="font-size: 0.71rem; color: #166534; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escaparHtmlDash(c.docenteNombre)}">
+                                        ${escaparHtmlDash(c.docenteNombre)}
+                                    </div>
+                                </div>
+                                <span style="background: #16a34a; color: #ffffff; font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap;">
+                                    100%
+                                </span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : '';
+
+            const bloquePendientesHtml = mostrarPendientes ? `
+                <div style="margin-top: 12px;">
+                    <div style="font-size: 0.76rem; font-weight: 700; color: #b91c1c; text-transform: uppercase; margin-bottom: 6px; display: flex; align-items: center; gap: 5px;">
+                        <span class="material-symbols-outlined" style="font-size: 16px;">pending_actions</span>
+                        Cursos que faltan registrar (${pendientes.length})
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 7px;">
+                        ${pendientes.map(c => {
+                            const esSinIniciar = c.estado === 'SIN_INICIAR';
+                            const fondo = esSinIniciar ? '#fef2f2' : '#fffbeb';
+                            const borde = esSinIniciar ? '#fecaca' : '#fde68a';
+                            const colorBadge = esSinIniciar ? '#dc2626' : '#d97706';
+                            const textoBadge = esSinIniciar ? 'Sin iniciar' : 'En progreso';
+
+                            return `
+                                <div style="background: ${fondo}; border: 1px solid ${borde}; border-radius: 8px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                                    <div style="flex: 1; min-width: 190px;">
+                                        <div style="font-size: 0.85rem; font-weight: 700; color: #1e293b;">
+                                            ${escaparHtmlDash(c.nombreCurso)}
+                                        </div>
+                                        <div style="font-size: 0.73rem; color: #475569;">
+                                            ${escaparHtmlDash(c.docenteNombre)} · Comp. completas: ${c.competenciasCompletas}/${c.totalCompetencias}
+                                        </div>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                        <div style="width: 110px;">
+                                            <div style="display: flex; justify-content: space-between; font-size: 0.72rem; font-weight: 700; color: #334155; margin-bottom: 2px;">
+                                                <span>${c.porcentaje}%</span>
+                                                <span>${c.notasRegistradas}/${c.totalEsperado}</span>
+                                            </div>
+                                            <div style="width: 100%; height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                                                <div style="width: ${c.porcentaje}%; height: 100%; background: ${colorBadge};"></div>
+                                            </div>
+                                        </div>
+                                        <span style="font-size: 0.74rem; font-weight: 700; color: ${colorBadge}; white-space: nowrap;">
+                                            Faltan ${c.faltantes} ${c.faltantes === 1 ? 'nota' : 'notas'}
+                                        </span>
+                                        <span style="background: ${colorBadge}; color: #ffffff; font-size: 0.68rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;">
+                                            ${textoBadge}
+                                        </span>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            ` : '';
+
+            const bloqueSinConfigHtml = mostrarSinConfig ? `
+                <div style="margin-top: 10px; font-size: 0.76rem; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 6px 10px;">
+                    <strong>Sin evaluar aún (${sinConfigurar.length}):</strong>
+                    ${sinConfigurar.map(c => `${escaparHtmlDash(c.nombreCurso)} (${c.estado === 'SIN_ALUMNOS' ? 'sin alumnos activos' : 'sin competencias'})`).join(', ')}
+                </div>
+            ` : '';
+
+            htmlSecciones += `
+                <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 12px; background: #ffffff;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #f1f5f9;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="material-symbols-outlined" style="font-size: 20px; color: #29438F;">school</span>
+                            <span style="font-size: 0.95rem; font-weight: 700; color: #0f172a;">
+                                ${escaparHtmlDash(sec.nivel)} · ${escaparHtmlDash(sec.grado)} "${escaparHtmlDash(sec.nombre_sec)}"
+                            </span>
+                            <span style="font-size: 0.76rem; color: #64748b; font-weight: 600;">
+                                (${sec.totalAlumnos} ${sec.totalAlumnos === 1 ? 'estudiante' : 'estudiantes'})
+                            </span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <span style="background: #dcfce7; color: #15803d; font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;">
+                                ✓ ${completos.length} completos
+                            </span>
+                            <span style="background: ${pendientes.length > 0 ? '#fee2e2' : '#f1f5f9'}; color: ${pendientes.length > 0 ? '#b91c1c' : '#475569'}; font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;">
+                                ${pendientes.length > 0 ? `Faltan ${pendientes.length}` : 'Al día'}
+                            </span>
+                            <span style="font-size: 0.76rem; font-weight: 700; color: #29438F; margin-left: 4px;">
+                                ${secPct}%
+                            </span>
+                        </div>
+                    </div>
+                    ${bloqueCompletosHtml}
+                    ${bloquePendientesHtml}
+                    ${bloqueSinConfigHtml}
+                </div>
+            `;
+        });
+
+        if (!htmlSecciones) {
+            let mensajeVacio = 'No se encontraron cursos para los filtros seleccionados.';
+            if (estadoFiltro === 'PENDIENTES') {
+                mensajeVacio = '¡Excelente! Todos los cursos de esta selección ya registraron sus notas al 100%.';
+            } else if (estadoFiltro === 'COMPLETOS') {
+                mensajeVacio = 'Todavía no hay cursos con el 100% de calificativos registrados en esta selección.';
+            }
+            htmlSecciones = `
+                <div style="padding: 24px; text-align: center; color: #64748b; background: #f8fafc; border-radius: 10px; border: 1px solid #e2e8f0; font-weight: 600;">
+                    ${mensajeVacio}
+                </div>
+            `;
+        }
+
+        elLista.innerHTML = htmlSecciones;
+    }
+
+
     //============================================
     // app.js - Cargar info del usuario
 
@@ -1297,6 +2030,9 @@ function inicializarFechaReporte() {
             } else if (usuario.id_rol === 5) {
                 cargarDashboardPadre(usuario.id_usu);
             }
+
+            // NUEVO: Carga el control de notas en el Dashboard si el rol tiene permiso
+            cargarDashboardSupervisionNotas();
 
         } catch (error) {
             console.error("Error al cargar perfil y permisos:", error.message);
