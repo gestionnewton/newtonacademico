@@ -3008,11 +3008,12 @@ async function eliminarFeriado(id) {
 
     function showSection(sectionId) {
         const esAdministradorGlobal = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const permisosUsuario = window.misPermisosUsuario || [];
 
         // =================================================================
         // INTERCEPTOR DE SEGURIDAD CON BYPASS PARA ADMINISTRADORES
         // =================================================================
-        const seccionesProtegidas = ['marcar-asistencia', 'configuracion', 'evaluacion','estudiantes-gestion'];
+        const seccionesProtegidas = ['marcar-asistencia', 'configuracion','estudiantes-gestion'];
 
         if (seccionesProtegidas.includes(sectionId)) {
             if (!esAdministradorGlobal) {
@@ -3020,6 +3021,17 @@ async function eliminarFeriado(id) {
                     alert("Acceso Restringido: Su rol de usuario no cuenta con autorización para ingresar a este módulo.");
                     return; // Bloqueo
                 }
+            }
+        }
+
+
+        // MODIFICADO: "Evaluación" permite entrar si tiene permiso para REGISTRAR o para VISUALIZAR
+        if (sectionId === 'evaluacion' && !esAdministradorGlobal) {
+            const puedeEntrarEvaluacion = permisosUsuario.includes('evaluacion') ||
+                                        permisosUsuario.includes('evaluacion-ver-auxiliares');
+            if (!puedeEntrarEvaluacion) {
+                alert("Acceso Restringido: Su rol de usuario no cuenta con autorización para ingresar a este módulo.");
+                return; // Bloqueo
             }
         }
 
@@ -3100,12 +3112,47 @@ async function eliminarFeriado(id) {
         nivelSelect.innerHTML = '<option value="">Cargando...</option>';
         limpiarTablaEval();
 
+        // NUEVO: Evaluar permisos del usuario conectado
+        const esAdmin = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const permisosUsuario = window.misPermisosUsuario || [];
+        const puedeRegistrar = esAdmin || permisosUsuario.includes('evaluacion');
+        const puedeVisualizar = esAdmin || permisosUsuario.includes('evaluacion-ver-auxiliares');
+
+        // Guardamos los permisos en memoria global para usarlos al cargar o guardar notas
+        window.evalPuedeRegistrar = puedeRegistrar;
+        window.evalPuedeVisualizar = puedeVisualizar;
+
+        // Si por algún motivo entra sin ninguno de los dos permisos, se detiene
+        if (!puedeRegistrar && !puedeVisualizar) {
+            nivelSelect.innerHTML = '<option value="">Sin permisos de acceso</option>';
+            return;
+        }
+
+        // NUEVO: Ajustar título, aviso y botón Guardar según los permisos
+        const esSoloLectura = !puedeRegistrar && puedeVisualizar;
+        const elTitulo = document.getElementById('eval-titulo-seccion');
+        const elAviso = document.getElementById('eval-modo-lectura-aviso');
+        const btnGuardar = document.getElementById('btn-guardar-eval');
+
+        if (elTitulo) {
+            elTitulo.innerText = esSoloLectura
+                ? 'Consulta de Calificativos Auxiliares'
+                : 'Registro Auxiliar de Calificativos';
+        }
+        if (elAviso) {
+            elAviso.style.display = esSoloLectura ? 'flex' : 'none';
+        }
+        if (btnGuardar) {
+            // '' devuelve su diseño original; 'none' lo oculta
+            btnGuardar.style.display = puedeRegistrar ? '' : 'none';
+        }
+
         try {
-            // A. Validar la sesión del docente autenticado
+            // A. Validar la sesión del usuario autenticado
             const { data: { session } } = await supabaseClient.auth.getSession();
             if (!session) return;
 
-            // B. Resolver el id_usu del docente conectado
+            // B. Resolver el id_usu del usuario conectado
             const { data: userReg, error: errU } = await supabaseClient
                 .from('usuarios')
                 .select('*')
@@ -3127,44 +3174,46 @@ async function eliminarFeriado(id) {
             const { data: escalas, error: errE } = await supabaseClient
                 .from('escalas_calificacion')
                 .select('*')
-                .order('valor_decimal', { ascending: false }); // Orden descendente
-                
+                .order('valor_decimal', { ascending: false });
             if (errE) throw errE;
             evalEscalasCalificacion = escalas;
 
-            // =================================================================
-            // CORREGIDO — E. Obtener Periodos ordenados cronológicamente
-            // =================================================================
+            // E. Obtener Periodos ordenados cronológicamente
             const { data: periodos, error: errP } = await supabaseClient
                 .from('periodos_evaluacion')
                 .select('*')
                 .eq('id_anio', evalAnioActivo.id_anio)
-                .order('fecha_inicio', { ascending: true }); // <--- De más antiguo a más reciente
-                
+                .order('fecha_inicio', { ascending: true });
             if (errP) throw errP;
 
             const pSelect = document.getElementById('eval-periodo');
             pSelect.innerHTML = periodos.map(p => 
                 `<option value="${p.id_periodo}" ${p.activo ? 'selected' : ''}>${p.nombre_periodo}</option>`
             ).join('');
-            // =================================================================
 
-            // F. Cargar Cursos Asignados al Docente con sus Relaciones
-            const { data: asignaciones, error: errAsig } = await supabaseClient
+            // F. MODIFICADO: Cargar Cursos Asignados
+            // Si tiene permiso de visualizar (o es Admin), ve todos los cursos del año.
+            // Si solo tiene permiso de registrar, ve únicamente SUS cursos asignados.
+            let consultaAsignaciones = supabaseClient
                 .from('cursos_asignados')
                 .select(`
                     id_asignacion, id_curso, id_sec, id_usu, id_anio,
                     cursos (nombre_curso, abreviatura),
                     secciones (id_sec, nivel, grado, nombre_sec, id_anio)
                 `)
-                .eq('id_usu', evalUsuarioDocente.id_usu)
                 .eq('id_anio', evalAnioActivo.id_anio);
+
+            if (!puedeVisualizar) {
+                consultaAsignaciones = consultaAsignaciones.eq('id_usu', evalUsuarioDocente.id_usu);
+            }
+
+            const { data: asignaciones, error: errAsig } = await consultaAsignaciones;
             if (errAsig) throw errAsig;
 
-            evalAsignacionesDocente = asignaciones;
+            evalAsignacionesDocente = asignaciones || [];
 
             // G. Extraer y poblar Niveles asignados únicos
-            const nivelesUnicos = [...new Set(asignaciones.map(a => a.secciones?.nivel).filter(Boolean))];
+            const nivelesUnicos = [...new Set(evalAsignacionesDocente.map(a => a.secciones?.nivel).filter(Boolean))];
             if (nivelesUnicos.length === 0) {
                 nivelSelect.innerHTML = '<option value="">Sin cursos asignados</option>';
                 return;
@@ -3299,6 +3348,124 @@ async function eliminarFeriado(id) {
         document.getElementById('tbody-eval-notas').innerHTML = '';
     }
 
+
+    /**
+ * Dibuja las tarjetas de resumen y el gráfico de barras de calificativos guardados
+ */
+    function renderizarEstadisticasEval(listaAlumnos, notasExistentes) {
+        const contenedor = document.getElementById('eval-estadisticas-contenedor');
+        if (!contenedor) return;
+
+        const total = listaAlumnos.length;
+        if (total === 0) {
+            contenedor.innerHTML = '';
+            return;
+        }
+
+        // Contar estudiantes según su calificativo guardado
+        const conteo = { AD: 0, A: 0, B: 0, C: 0, SIN_NOTA: 0 };
+
+        listaAlumnos.forEach(alumno => {
+            const notaReg = notasExistentes.find(n => n.id_est === alumno.id_est);
+            const escala = notaReg && notaReg.id_escala
+                ? String(notaReg.id_escala).trim().toUpperCase()
+                : '';
+
+            if (escala === 'AD' || escala === 'A' || escala === 'B' || escala === 'C') {
+                conteo[escala]++;
+            } else {
+                conteo.SIN_NOTA++;
+            }
+        });
+
+        const totalConNota = conteo.AD + conteo.A + conteo.B + conteo.C;
+
+        // Calcula el porcentaje sobre el total de la sección (máximo 1 decimal)
+        const calcPct = (cantidad) => {
+            const valor = Math.round(((cantidad / total) * 100) * 10) / 10;
+            return `${valor}%`;
+        };
+
+        // Configuración de colores y etiquetas (puedes ajustar los códigos hex si deseas)
+        const categorias = [
+            { clave: 'AD',       titulo: 'AD',       color: '#16a34a', fondo: '#f0fdf4', borde: '#bbf7d0', texto: '#15803d', cantidad: conteo.AD },
+            { clave: 'A',        titulo: 'A',        color: '#2563eb', fondo: '#eff6ff', borde: '#bfdbfe', texto: '#1d4ed8', cantidad: conteo.A },
+            { clave: 'B',        titulo: 'B',        color: '#d97706', fondo: '#fffbeb', borde: '#fde68a', texto: '#b45309', cantidad: conteo.B },
+            { clave: 'C',        titulo: 'C',        color: '#dc2626', fondo: '#fef2f2', borde: '#fecaca', texto: '#b91c1c', cantidad: conteo.C },
+            { clave: 'SIN_NOTA', titulo: 'Sin nota', color: '#94a3b8', fondo: '#f8fafc', borde: '#e2e8f0', texto: '#475569', cantidad: conteo.SIN_NOTA }
+        ];
+
+        // 1. Tarjetas numéricas (Total + AD, A, B, C, Sin nota)
+        const tarjetaTotalHtml = `
+            <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 8px; text-align: center;">
+                <div style="font-size: 0.72rem; font-weight: 700; color: #1e3a8a; text-transform: uppercase;">Total Sección</div>
+                <div style="font-size: 1.45rem; font-weight: 800; color: #1e3a8a; line-height: 1.2; margin: 2px 0;">${total}</div>
+                <div style="font-size: 0.75rem; font-weight: 600; color: #3b82f6;">100%</div>
+            </div>
+        `;
+
+        const tarjetasCategoriasHtml = categorias.map(item => `
+            <div style="background: ${item.fondo}; border: 1px solid ${item.borde}; border-radius: 8px; padding: 10px 8px; text-align: center;">
+                <div style="font-size: 0.72rem; font-weight: 700; color: ${item.texto}; text-transform: uppercase;">${item.titulo}</div>
+                <div style="font-size: 1.45rem; font-weight: 800; color: ${item.texto}; line-height: 1.2; margin: 2px 0;">${item.cantidad}</div>
+                <div style="font-size: 0.75rem; font-weight: 600; color: ${item.texto};">${calcPct(item.cantidad)}</div>
+            </div>
+        `).join('');
+
+        // 2. Barras verticales proporcionales al total de la sección (100% = 100px de alto)
+        const barrasHtml = categorias.map(item => {
+            const alturaBarra = item.cantidad > 0
+                ? Math.max(4, Math.round((item.cantidad / total) * 100))
+                : 0;
+
+            return `
+                <div style="display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; flex: 1; max-width: 90px;">
+                    <div style="font-size: 0.78rem; font-weight: 800; color: ${item.texto}; text-align: center; line-height: 1.15; margin-bottom: 4px;">
+                        ${item.cantidad}<br>
+                        <span style="font-size: 0.7rem; font-weight: 600; color: #64748b;">${calcPct(item.cantidad)}</span>
+                    </div>
+                    <div style="width: 40px; max-width: 80%; height: ${alturaBarra}px; background: ${item.color}; border-radius: 6px 6px 0 0; transition: height 0.3s ease;"></div>
+                </div>
+            `;
+        }).join('');
+
+        const etiquetasHtml = categorias.map(item => `
+            <div style="flex: 1; max-width: 90px; text-align: center; font-size: 0.76rem; font-weight: 700; color: ${item.texto};">
+                ${item.titulo}
+            </div>
+        `).join('');
+
+        // 3. Pintar todo dentro del contenedor
+        contenedor.innerHTML = `
+            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="material-symbols-outlined" style="font-size: 22px; color: #29438F;">bar_chart</span>
+                        <h4 style="margin: 0; font-size: 0.95rem; color: #1e293b; text-transform: uppercase; font-weight: 700;">Resumen Estadístico de Calificativos</h4>
+                    </div>
+                    <span style="background: #f1f5f9; color: #334155; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px;">
+                        Evaluados: ${totalConNota} de ${total} (${calcPct(totalConNota)})
+                    </span>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin-bottom: 16px;">
+                    ${tarjetaTotalHtml}
+                    ${tarjetasCategoriasHtml}
+                </div>
+
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 12px 10px 12px; overflow-x: auto;">
+                    <div style="display: flex; align-items: flex-end; justify-content: space-around; gap: 8px; min-width: 300px; height: 145px; padding: 0 8px; border-bottom: 2px solid #cbd5e1; background: repeating-linear-gradient(to top, transparent 0, transparent 24px, #e2e8f0 24px, #e2e8f0 25px);">
+                        ${barrasHtml}
+                    </div>
+                    <div style="display: flex; justify-content: space-around; gap: 8px; min-width: 300px; padding: 6px 8px 0 8px;">
+                        ${etiquetasHtml}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+
     // 3. Extracción de Alumnos Activos y Mapeo de Notas Existentes
     async function cargarRegistroNotas() {
         const idSec = document.getElementById('eval-seccion').value;
@@ -3310,7 +3477,21 @@ async function eliminarFeriado(id) {
             return alert("Establezca todos los filtros obligatorios.");
         }
 
+        // NUEVO: Revisar qué permisos tiene el usuario conectado
+        const esAdmin = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const permisosUsuario = window.misPermisosUsuario || [];
+        const puedeRegistrar = esAdmin || permisosUsuario.includes('evaluacion');
+        const puedeVisualizar = esAdmin || permisosUsuario.includes('evaluacion-ver-auxiliares');
+
+        if (!puedeRegistrar && !puedeVisualizar) {
+            alert("Acceso Restringido: Su rol no cuenta con permisos para ver ni registrar calificativos.");
+            return;
+        }
+
         const tbody = document.getElementById('tbody-eval-notas');
+        const statsContenedor = document.getElementById('eval-estadisticas-contenedor');
+        if (statsContenedor) statsContenedor.innerHTML = '';
+
         tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:25px;">Sincronizando estudiantes y calificaciones...</td></tr>';
         document.getElementById('eval-empty-state').style.display = 'none';
         document.getElementById('eval-tabla-contenedor').style.display = 'block';
@@ -3336,9 +3517,7 @@ async function eliminarFeriado(id) {
                 nombre_completo: `${m.estudiantes.apellido_paterno} ${m.estudiantes.apellido_materno}, ${m.estudiantes.nombres}`.toUpperCase()
             })).sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo));
 
-            // =================================================================
-            // CORREGIDO: Consultar la columna 'activo' en lugar de 'estado'
-            // =================================================================
+            // B. Consultar calificaciones existentes y si el periodo sigue activo
             const [resNotas, resPeriodo] = await Promise.all([
                 supabaseClient.from('calificaciones').select('*').eq('id_asignacion', idAsignacion).eq('id_competencia', idCompetencia).eq('id_periodo', idPeriodo),
                 supabaseClient.from('periodos_evaluacion').select('activo').eq('id_periodo', idPeriodo).maybeSingle()
@@ -3347,10 +3526,14 @@ async function eliminarFeriado(id) {
             if (resNotas.error) throw resNotas.error;
             
             const notasExistentes = resNotas.data || [];
+            // NUEVO: Mostrar el gráfico estadístico con los calificativos guardados
+            renderizarEstadisticasEval(listaAlumnos, notasExistentes);
             
             // Si resPeriodo tiene datos y 'activo' es false, el periodo está CERRADO
             const esPeriodoCerrado = resPeriodo.data ? (resPeriodo.data.activo === false) : false;
-            // =================================================================
+
+            // MODIFICADO: Bloquea los desplegables si el periodo está cerrado O si no tiene permiso para registrar
+            const bloquearEdicion = esPeriodoCerrado || !puedeRegistrar;
 
             // C. Construir Filas Dinámicas con Resaltado de Color
             tbody.innerHTML = listaAlumnos.map((alumno, index) => {
@@ -3369,8 +3552,8 @@ async function eliminarFeriado(id) {
                     `<option value="${e.id_escala}" ${e.id_escala == idEscalaActual ? 'selected' : ''}>${e.id_escala}</option>`
                 ).join('');
 
-                const selectDisabled = esPeriodoCerrado ? 'disabled' : '';
-                const estiloBloqueado = esPeriodoCerrado ? 'opacity: 0.85; cursor: not-allowed;' : 'cursor: pointer;';
+                const selectDisabled = bloquearEdicion ? 'disabled' : '';
+                const estiloBloqueado = bloquearEdicion ? 'opacity: 0.85; cursor: not-allowed;' : 'cursor: pointer;';
 
                 return `
                     <tr data-id-est="${alumno.id_est}" data-id-nota="${idNotaActual}" style="border-bottom: 1px solid #f1f5f9;">
@@ -3390,21 +3573,28 @@ async function eliminarFeriado(id) {
                 `;
             }).join('');
 
-            // Control visual sobre el botón de Guardar Calificaciones
-            const btnGuardar = document.querySelector('button[onclick="guardarCalificacionesMasa()"]');
+            // MODIFICADO: Control visual sobre el botón de Guardar Calificaciones
+            const btnGuardar = document.getElementById('btn-guardar-eval') || document.querySelector('button[onclick="guardarCalificacionesMasa()"]');
             if (btnGuardar) {
-                if (esPeriodoCerrado) {
+                if (!puedeRegistrar) {
+                    // Modo solo lectura: el botón se mantiene oculto y desactivado
+                    btnGuardar.style.display = 'none';
                     btnGuardar.disabled = true;
-                    btnGuardar.style.backgroundColor = '#94a3b8';
-                    btnGuardar.style.borderColor = '#94a3b8';
-                    btnGuardar.style.cursor = 'not-allowed';
-                    btnGuardar.innerHTML = '<span class="material-symbols-outlined">lock</span> Registro Bloqueado (Periodo Cerrado)';
                 } else {
-                    btnGuardar.disabled = false;
-                    btnGuardar.style.backgroundColor = '#22c55e';
-                    btnGuardar.style.borderColor = '#22c55e';
-                    btnGuardar.style.cursor = 'pointer';
-                    btnGuardar.innerHTML = '<span class="material-symbols-outlined">save</span> Guardar Calificativos';
+                    btnGuardar.style.display = '';
+                    if (esPeriodoCerrado) {
+                        btnGuardar.disabled = true;
+                        btnGuardar.style.backgroundColor = '#94a3b8';
+                        btnGuardar.style.borderColor = '#94a3b8';
+                        btnGuardar.style.cursor = 'not-allowed';
+                        btnGuardar.innerHTML = '<span class="material-symbols-outlined">lock</span> Registro Bloqueado (Periodo Cerrado)';
+                    } else {
+                        btnGuardar.disabled = false;
+                        btnGuardar.style.backgroundColor = '#22c55e';
+                        btnGuardar.style.borderColor = '#22c55e';
+                        btnGuardar.style.cursor = 'pointer';
+                        btnGuardar.innerHTML = '<span class="material-symbols-outlined">save</span> Guardar Calificativos';
+                    }
                 }
             }
 
@@ -3416,6 +3606,14 @@ async function eliminarFeriado(id) {
 
     // 4. Procesamiento Transaccional Masivo (Upsert)
     async function guardarCalificacionesMasa() {
+        // NUEVO: Candado de seguridad para impedir guardar en modo solo lectura
+        const esAdmin = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const tienePermisoRegistrar = esAdmin || (window.misPermisosUsuario || []).includes('evaluacion');
+        if (!tienePermisoRegistrar) {
+            alert("Solo lectura: Su rol no tiene permiso para registrar ni modificar calificativos.");
+            return;
+        }
+        
         const idAsignacion = document.getElementById('eval-curso').value;
         const idCompetencia = document.getElementById('eval-competencia').value;
         const idPeriodo = document.getElementById('eval-periodo').value;
@@ -5630,28 +5828,37 @@ async function eliminarFeriado(id) {
         const permisosAsignados = window.misPermisosUsuario || [];
         const tieneTutoriaAsignada = window.misSeccionesTutoria && window.misSeccionesTutoria.length > 0;
 
-        // Diccionario asociativo: "Slug del permiso / sección" => "ID del elemento <li> en el HTML"
+        // 1. Módulos estándar con un único permiso
         const mapeoModulosProtegidos = {
             'marcar-asistencia': 'menu-marcar-asistencia',
-            'evaluacion': 'menu-evaluacion',
             'estudiantes-gestion': 'menu-estudiantes-gestion',
             'configuracion': 'menu-configuracion'
         };
 
-        // 1. Evaluar módulos estándar protegidos por políticas de rol o permisos asignados
         Object.keys(mapeoModulosProtegidos).forEach(slug => {
             const elementoLi = document.getElementById(mapeoModulosProtegidos[slug]);
             if (elementoLi) {
-                // Si es administrador global o el slug del permiso está en su catálogo, se muestra
                 if (esAdministradorGlobal || permisosAsignados.includes(slug)) {
                     elementoLi.style.display = 'block';
                 } else {
-                    elementoLi.style.display = 'none'; // Desaparece por completo de la barra lateral
+                    elementoLi.style.display = 'none';
                 }
             }
         });
 
-        // 2. Evaluar blindaje de módulo específico para "Ver Sección" (Tutoría escolar)
+        // 2. MODIFICADO: "Evaluación" se muestra en el menú si tiene permiso de REGISTRAR o de VISUALIZAR
+        const elementoEvaluacion = document.getElementById('menu-evaluacion');
+        if (elementoEvaluacion) {
+            const puedeEvaluacion = permisosAsignados.includes('evaluacion') ||
+                                    permisosAsignados.includes('evaluacion-ver-auxiliares');
+            if (esAdministradorGlobal || puedeEvaluacion) {
+                elementoEvaluacion.style.display = 'block';
+            } else {
+                elementoEvaluacion.style.display = 'none';
+            }
+        }
+
+        // 3. Blindaje específico para "Ver Sección" (Tutoría escolar)
         const elementoVerSeccion = document.getElementById('menu-ver-seccion');
         if (elementoVerSeccion) {
             if (esAdministradorGlobal || tieneTutoriaAsignada) {

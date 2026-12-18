@@ -220,7 +220,14 @@
                 <div class="card shadow-soft" style="width: 100%; max-width: 1000px; margin: 20px auto; box-sizing: border-box;">
                     <div class="filter-header" style="margin-bottom: 20px; display: flex; align-items: center; gap: 10px;">
                         <span class="material-symbols-outlined" style="font-size: 28px; color: #007bff;">gavel</span>
-                        <h3 style="margin:0; font-size: 1.3rem; color: #0056b3; text-transform: uppercase; font-weight: 600;">Registro Auxiliar de Calificativos</h3>
+                        <!-- MODIFICADO: se agregó id="eval-titulo-seccion" -->
+                        <h3 id="eval-titulo-seccion" style="margin:0; font-size: 1.3rem; color: #0056b3; text-transform: uppercase; font-weight: 600;">Registro Auxiliar de Calificativos</h3>
+                    </div>
+
+                    <!-- NUEVO: aviso que solo se muestra en modo solo lectura -->
+                    <div id="eval-modo-lectura-aviso" style="display: none; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-size: 0.88rem; align-items: center; gap: 8px;">
+                        <span class="material-symbols-outlined" style="font-size: 20px;">visibility</span>
+                        <span><strong>Modo solo lectura:</strong> Puede visualizar los calificativos registrados y descargar el PDF, pero no modificar ni guardar cambios.</span>
                     </div>
 
                     <div class="filter-grid-sub" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 15px; background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 20px; box-sizing: border-box;">
@@ -269,6 +276,7 @@
                     </div>
 
                     <div id="eval-tabla-contenedor" style="display: none;">
+                        <div id="eval-estadisticas-contenedor" style="margin-bottom: 18px;"></div>
                         <div style="overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 20px;">
                             <table class="tabla-app" style="width: 100%; border-collapse: collapse;">
                                 <thead>
@@ -280,7 +288,7 @@
                                     </tr>
                                 </thead>
                                 <tbody id="tbody-eval-notas">
-                                    </tbody>
+                                </tbody>
                             </table>
                         </div>
 
@@ -289,7 +297,8 @@
                                 <span class="material-symbols-outlined">print</span> Descargar Registro PDF
                             </button>
                             
-                            <button type="button" class="btn-primary" onclick="guardarCalificacionesMasa()" style="height: 45px; padding: 0 30px; font-weight: bold; background-color: #22c55e; border-color: #22c55e; color: white;">
+                            <!-- MODIFICADO: se agregó id="btn-guardar-eval" -->
+                            <button type="button" id="btn-guardar-eval" class="btn-primary" onclick="guardarCalificacionesMasa()" style="height: 45px; padding: 0 30px; font-weight: bold; background-color: #22c55e; border-color: #22c55e; color: white;">
                                 <span class="material-symbols-outlined">save</span> Guardar Calificativos
                             </button>
                         </div>
