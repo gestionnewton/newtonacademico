@@ -18,61 +18,69 @@
 <body>
 
     <nav id="sidebar" class="sidebar">
-            <div class="sidebar-header">
-                <img src="https://i.postimg.cc/q7KnSYVv/insignia_blanca.png" alt="Logo" class="logo">
-                <div class="brand-text">
-                    <span class="brand-main">NEWTON</span>
-                    <span class="brand-sub">ACADÉMICO</span>
-                </div>
+        <div class="sidebar-header">
+            <img src="https://i.postimg.cc/q7KnSYVv/insignia_blanca.png" alt="Logo" class="logo">
+            <div class="brand-text">
+                <span class="brand-main">NEWTON</span>
+                <span class="brand-sub">ACADÉMICO</span>
             </div>
-            <ul class="nav-links">
-        <li>
-            <a href="#" onclick="showSection('dashboard')">
-                <span class="material-symbols-outlined">dashboard</span> Dashboard
-            </a>
-        </li>
-        
-        <li class="role-docente">
-            <a href="#" onclick="showSection('marcar-asistencia')">
-                <span class="material-symbols-outlined">qr_code_scanner</span> Marcar Asistencia
-            </a>
-        </li>
+        </div>
+        <ul class="nav-links">
+            <li>
+                <a href="#" onclick="showSection('dashboard')">
+                    <span class="material-symbols-outlined">dashboard</span> Dashboard
+                </a>
+            </li>
+            
+            <li id="menu-marcar-asistencia" class="role-docente">
+                <a href="#" onclick="showSection('marcar-asistencia')">
+                    <span class="material-symbols-outlined">qr_code_scanner</span> Marcar Asistencia
+                </a>
+            </li>
 
+            <li id="menu-evaluacion" class="role-docente">
+                <a href="#" onclick="showSection('evaluacion');" class="nav-item">
+                    <span class="material-symbols-outlined">grade</span>
+                    <span>Evaluación</span>
+                </a>
+            </li>
 
-        <li class="role-docente">
-            <a href="#" onclick="showSection('evaluacion');" class="nav-item">
-                <span class="material-symbols-outlined">grade</span>
-                <span>Evaluación</span>
-            </a>
-        </li>
+            <li>
+                <a href="#" onclick="showSection('mi-asistencia')">
+                    <span class="material-symbols-outlined">calendar_month</span> Mi Asistencia
+                </a>
+            </li>
 
-        <li>
-            <a href="#" onclick="showSection('mi-asistencia')">
-                <span class="material-symbols-outlined">calendar_month</span> Mi Asistencia
-            </a>
-        </li>
-        <li class="role-docente">
-            <a href="#" onclick="showSection('ver-seccion')">
-                <span class="material-symbols-outlined">groups</span> Ver Sección
-            </a>
-        </li>
-        
-        <li class="role-estudiante">
-            <a href="#" onclick="showSection('mi-progreso')">
-                <span class="material-symbols-outlined">trending_up</span> Mi Progreso
-            </a>
-        </li>
-        <li class="role-admin">
-            <a href="#" onclick="showSection('configuracion')">
-                <span class="material-symbols-outlined">settings</span> Configuración
-            </a>
-        </li>
-        <li class="logout-item">
-            <a href="#" id="btn-logout">
-                <span class="material-symbols-outlined">logout</span> Cerrar Sesión
-            </a>
-        </li>
-    </ul>
+            <li id="menu-ver-seccion" class="role-docente">
+                <a href="#" onclick="showSection('ver-seccion')">
+                    <span class="material-symbols-outlined">groups</span> Ver Sección
+                </a>
+            </li>
+            
+            <li class="role-estudiante">
+                <a href="#" onclick="showSection('mi-progreso')">
+                    <span class="material-symbols-outlined">trending_up</span> Mi Progreso
+                </a>
+            </li>
+
+            <li id="menu-estudiantes-gestion">
+                <a href="#" onclick="showSection('estudiantes-gestion')">
+                    <span class="material-symbols-outlined">badge</span> Estudiantes
+                </a>
+            </li>
+
+            <li id="menu-configuracion" class="role-admin">
+                <a href="#" onclick="showSection('configuracion')">
+                    <span class="material-symbols-outlined">settings</span> Configuración
+                </a>
+            </li>
+
+            <li class="logout-item">
+                <a href="#" id="btn-logout">
+                    <span class="material-symbols-outlined">logout</span> Cerrar Sesión
+                </a>
+            </li>
+        </ul>
     </nav>
 
     <main class="content">
@@ -945,7 +953,92 @@
                 </div>
             </section>
 
-            
+            <!-- ================================================================= -->
+            <!-- GESTIÓN DE ESTUDIANTES (MINIMALISTA)              -->
+            <!-- ================================================================= -->
+            <section id="estudiantes-gestion" class="app-section" style="display: none;">
+                <div style="background: #ffffff; border: 1px solid #e2e8f0; padding: 24px; border-radius: 14px; box-sizing: border-box; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
+                        <div>
+                            <h3 style="margin: 0 0 4px 0; font-size: 1.1rem; color: #1e293b; font-weight: 700;">Control y Matrículas de Estudiantes</h3>
+                            <p style="margin: 0; font-size: 0.82rem; color: #64748b; font-weight: 500;">Administre la verificación de SIAGIE y traslados internos de sección</p>
+                        </div>
+                    </div>
+
+                    <!-- Barra Filtros de Sección -->
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #cbd5e1; margin-bottom: 20px;">
+                        <div style="display:flex; flex-direction:column; gap:4px;">
+                            <label style="font-size:0.72rem; font-weight:700; color:#475569; text-transform:uppercase;">Nivel</label>
+                            <select id="gest-est-nivel" class="input-style" onchange="cargarGradosEstudiantes()" style="height:38px; font-weight:600;">
+                                <option value="">Seleccione...</option>
+                                <option value="Primaria">Primaria</option>
+                                <option value="Secundaria">Secundaria</option>
+                            </select>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:4px;">
+                            <label style="font-size:0.72rem; font-weight:700; color:#475569; text-transform:uppercase;">Grado</label>
+                            <select id="gest-est-grado" class="input-style" disabled onchange="cargarSeccionesEstudiantes()" style="height:38px; font-weight:600;"></select>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:4px;">
+                            <label style="font-size:0.72rem; font-weight:700; color:#475569; text-transform:uppercase;">Sección</label>
+                            <select id="gest-est-seccion" class="input-style" disabled style="height:38px; font-weight:600;"></select>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:4px; justify-content: flex-end;">
+                            <button type="button" class="btn-primary" onclick="listarEstudiantesPorSeccion()" style="height:38px; background:#29438F; border-color:#29438F; font-weight:700; border-radius:6px; display:flex; align-items:center; justify-content:center; gap:6px;">
+                                <span class="material-symbols-outlined" style="font-size:18px;">search</span> Buscar Aula
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Contenedor Tabla Dinámica -->
+                    <div id="tabla-gestion-estudiantes-wrapper" style="overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem;">
+                            <thead>
+                                <tr style="background: #29438F; color: #ffffff;">
+                                    <th style="padding: 12px 16px; font-weight: 600;">Estudiante</th>
+                                    <th style="padding: 12px 16px; font-weight: 600; width: 110px;">DNI</th>
+                                    <th style="padding: 12px 16px; font-weight: 600; width: 160px; text-align: center;">Verificado SIAGIE</th>
+                                    <th style="padding: 12px 16px; font-weight: 600; width: 140px; text-align: center;">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="lista-estudiantes-gestion-tbody">
+                                <tr>
+                                    <td colspan="4" style="padding: 24px; text-align: center; color: #94a3b8; font-weight: 500; font-style: italic; background: #ffffff;">
+                                        Establezca los filtros superiores para auditar la nómina de estudiantes.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- MODAL INTERACTIVO: TRASLADO DE SECCIÓN -->
+            <div id="modal-traslado-estudiante" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(2px); z-index: 9999; justify-content: center; align-items: center; padding: 20px; box-sizing: border-box;">
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 14px; width: 100%; max-width: 420px; padding: 24px; box-sizing: border-box; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1);">
+                    <h4 style="margin: 0 0 4px 0; font-size: 1rem; color: #1e293b; font-weight: 700;">Cambiar Sección de Estudiante</h4>
+                    <p style="margin: 0 0 16px 0; font-size: 0.8rem; color: #64748b; font-weight: 500;">Seleccione el aula destino del mismo grado para realizar la transferencia del alumno.</p>
+                    
+                    <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 12px; border-radius: 8px;">
+                            <span style="font-size: 0.68rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Alumno Seleccionado</span>
+                            <div id="modal-traslado-alumno-nombre" style="font-size: 0.88rem; font-weight: 700; color: #29438F; margin-top: 2px;">-</div>
+                        </div>
+                        
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.72rem; font-weight: 700; color: #475569;">Sección Destino</label>
+                            <select id="modal-traslado-destino-select" class="input-style" style="height: 38px; font-weight: 600;"></select>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                        <button type="button" onclick="cerrarModalTraslado()" style="height: 36px; padding: 0 14px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.82rem; font-weight: 600; color: #475569; cursor: pointer;">Cancelar</button>
+                        <button type="button" onclick="procesarCambioSeccion()" style="height: 36px; padding: 0 14px; background: #0284c7; border: 1px solid #0284c7; border-radius: 6px; font-size: 0.82rem; font-weight: 600; color: #ffffff; cursor: pointer;">Confirmar Traslado</button>
+                    </div>
+                </div>
+            </div>
+
+
 
         </div>
 

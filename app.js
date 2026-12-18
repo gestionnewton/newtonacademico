@@ -1280,6 +1280,7 @@ function inicializarFechaReporte() {
 
 
             configurarMenuPorRol(usuario.id_rol, listaSlugs);
+            aplicarVisibilidadMenuSidebar();
 
             // Mostrar pestaña de permisos de rol si es Administrador
             const btnTabPermisos = document.getElementById('btn-tab-permisos');
@@ -3011,7 +3012,7 @@ async function eliminarFeriado(id) {
         // =================================================================
         // INTERCEPTOR DE SEGURIDAD CON BYPASS PARA ADMINISTRADORES
         // =================================================================
-        const seccionesProtegidas = ['marcar-asistencia', 'configuracion', 'evaluacion'];
+        const seccionesProtegidas = ['marcar-asistencia', 'configuracion', 'evaluacion','estudiantes-gestion'];
 
         if (seccionesProtegidas.includes(sectionId)) {
             if (!esAdministradorGlobal) {
@@ -3043,7 +3044,8 @@ async function eliminarFeriado(id) {
             'mi-asistencia': 'Mi Asistencia',
             'ver-seccion': 'Ver Sección',
             'mi-progreso': 'Mi Progreso',
-            'configuracion': 'Configuración'
+            'configuracion': 'Configuración',
+            'estudiantes-gestion': 'Gestión de Estudiantes'
         };
 
         const elTituloTopBar = document.getElementById('section-title');
@@ -3075,6 +3077,7 @@ async function eliminarFeriado(id) {
         if (sectionId === 'marcar-asistencia') { cargarAsistenciasRecientes(); }
         if (sectionId === 'evaluacion') { inicializarSeccionEvaluacion(); }
         if (sectionId === 'mi-progreso') { inicializarSeccionProgreso(); }
+        if (sectionId === 'estudiantes-gestion') { resetearFiltrosEstudiantes(); }
 
         actualizarEstadoSidebar(sectionId);
     }
@@ -4832,14 +4835,11 @@ async function eliminarFeriado(id) {
             const anioLectivo = window.evalAnioActivo?.nombre_anio || '2026';
             const codigoModular = (nivel === 'Primaria') ? '1662360' : '1518554';
 
-            // 1. Descarga en paralelo incluyendo escalas de calificación y la secuencia de ordenamiento del PDF
-            const [resMatriculas, resAsignaciones, resPeriodos, resNotas, resEscalas, resOrdenPDF] = await Promise.all([
+            // 1. Descarga inicial de metadatos del aula en paralelo
+            const [resMatriculas, resAsignaciones, resPeriodos, resEscalas, resOrdenPDF] = await Promise.all([
                 supabaseClient.from('matriculas').select('id_est, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)').eq('id_sec', idSec).eq('estado', 'ACTIVO'),
                 supabaseClient.from('cursos_asignados').select('id_asignacion, id_curso, cursos!fk_cursos(nombre_curso)').eq('id_sec', idSec).eq('id_anio', window.evalAnioActivo.id_anio),
                 supabaseClient.from('periodos_evaluacion').select('id_periodo, nombre_periodo').eq('id_anio', window.evalAnioActivo.id_anio).order('fecha_inicio', { ascending: true }),
-                supabaseClient.from('calificaciones').select('id_est, id_asignacion, id_periodo, id_competencia, id_escala').in('id_asignacion', 
-                    (await supabaseClient.from('cursos_asignados').select('id_asignacion').eq('id_sec', idSec).eq('id_anio', window.evalAnioActivo.id_anio)).data.map(a => a.id_asignacion)
-                ),
                 window.evalEscalasCalificacion ? Promise.resolve({ data: window.evalEscalasCalificacion }) : supabaseClient.from('escalas_calificacion').select('*'),
                 supabaseClient.from('config_orden_pdf').select('orden_elementos, elementos_ocultos').eq('id_anio', window.evalAnioActivo.id_anio).maybeSingle()
             ]);
@@ -4847,13 +4847,8 @@ async function eliminarFeriado(id) {
             if (resMatriculas.error) throw resMatriculas.error;
             if (resAsignaciones.error) throw resAsignaciones.error;
             if (resPeriodos.error) throw resPeriodos.error;
-            if (resNotas.error) throw resNotas.error;
             if (resEscalas.error) throw resEscalas.error;
             if (resOrdenPDF.error) throw resOrdenPDF.error;
-
-            window.evalEscalasCalificacion = resEscalas.data || [];
-            const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
-            const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
 
             const alumnos = (resMatriculas.data || []).map(m => ({
                 id_est: m.id_est || m.estudiantes?.id_est,
@@ -4861,12 +4856,45 @@ async function eliminarFeriado(id) {
                 nombre_completo: `${m.estudiantes?.apellido_paterno || ''} ${m.estudiantes?.apellido_materno || ''}, ${m.estudiantes?.nombres || ''}`.toUpperCase().trim()
             })).sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo));
 
-            const asignaciones = resAsignaciones.data || [];
-            const periodos = resPeriodos.data || [];
-            const calificacionesTodas = resNotas.data || [];
-
             if (alumnos.length === 0) return alert("El aula seleccionada no registra estudiantes con matrícula ACTIVA.");
 
+            const asignaciones = resAsignaciones.data || [];
+            const periodos = resPeriodos.data || [];
+            window.evalEscalasCalificacion = resEscalas.data || [];
+            const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
+            const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
+
+            const idsAsignaciones = asignaciones.map(a => a.id_asignacion);
+            const idsEstudiantes = alumnos.map(a => a.id_est);
+
+            // 2. DESCARGA PAGINADA EN BLOQUES: Garantiza traer más de 1,000 filas sin omisiones
+            let calificacionesTodas = [];
+            if (idsAsignaciones.length > 0 && idsEstudiantes.length > 0) {
+                let desde = 0;
+                const paso = 1000;
+                let continuar = true;
+
+                while (continuar) {
+                    const { data: chunkNotas, error: errNotas } = await supabaseClient
+                        .from('calificaciones')
+                        .select('id_est, id_asignacion, id_periodo, id_competencia, id_escala')
+                        .in('id_asignacion', idsAsignaciones)
+                        .in('id_est', idsEstudiantes)
+                        .range(desde, desde + paso - 1);
+
+                    if (errNotas) throw errNotas;
+
+                    if (chunkNotas && chunkNotas.length > 0) {
+                        calificacionesTodas = calificacionesTodas.concat(chunkNotas);
+                        desde += paso;
+                        if (chunkNotas.length < paso) continuar = false;
+                    } else {
+                        continuar = false;
+                    }
+                }
+            }
+
+            // 3. Descarga de competencias para las asignaciones del aula
             const { data: competencias, error: errC } = await supabaseClient
                 .from('competencias')
                 .select('id_competencia, id_curso, descripcion_competencia')
@@ -4886,7 +4914,6 @@ async function eliminarFeriado(id) {
                         .report-page { width: 210mm; min-height: 296mm; padding: 5mm 10mm; margin: 0 auto; box-sizing: border-box; background: #ffffff; border-bottom: 2px dashed #cbd5e1; position: relative; }
                         @media print { .report-page { border-bottom: none; page-break-after: always; break-after: page; } }
                         
-                        /* CORREGIDO: Estructura de cabecera limpia sin líneas horizontales divisorias */
                         .ie-header-row { display: flex; gap: 15px; align-items: center; margin-bottom: 12px; width: 100%; }
                         .institution-title h2 { margin: 0; font-size: 1.1rem; color: #29438F; font-weight: 700; text-transform: uppercase; }
                         .institution-title p { margin: 1px 0 0 0; font-size: 0.75rem; color: #64748b; font-weight: 600; }
@@ -4908,7 +4935,6 @@ async function eliminarFeriado(id) {
                         .legend-container { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; margin-bottom: 10px; font-size: 0.7rem; color: #475569; font-weight: 600; display: flex; gap: 15px; align-items: center; }
                         .legend-title { color: #29438F; font-weight: 700; text-transform: uppercase; font-size: 0.68rem; }
                         
-                        /* CORREGIDO: Clases independientes para aislar el Sello y colocarlo POR ENCIMA de la línea */
                         .seal-floating-wrapper { position: absolute; bottom: 14mm; right: 10mm; display: flex; flex-direction: column; align-items: center; text-align: center; width: 170px; }
                         .seal-img { width: 145px; height: auto; margin-bottom: -2px; mix-blend-mode: multiply; }
                         .seal-label { font-size: 0.68rem; color: #475569; font-weight: 700; border-top: 1px solid #cbd5e1; width: 100%; padding-top: 2px; text-transform: uppercase; letter-spacing: 0.3px; }
@@ -5123,7 +5149,6 @@ async function eliminarFeriado(id) {
 
                         <div class="seal-floating-wrapper">
                             <img src="https://i.postimg.cc/nz5Tbf91/firma-y-sello-direccion.jpg" class="seal-img" alt="Sello Dirección">
-                            
                         </div>
 
                         <div class="footer-pdf-bar">
@@ -5335,4 +5360,304 @@ async function eliminarFeriado(id) {
         renderizarPanelOrdenGlobal();
     }
 
+    //=============================================================================================
+    //Sección ESTUDIANTES
+    window.cacheEstudiantesSeccionActual = [];
+    window.alumnoTrasladoSeleccionado = null;
+
+    function resetearFiltrosEstudiantes() {
+        document.getElementById('gest-est-nivel').value = '';
+        document.getElementById('gest-est-grado').innerHTML = '<option value="">Seleccione...</option>';
+        document.getElementById('gest-est-seccion').innerHTML = '<option value="">Seleccione...</option>';
+        document.getElementById('gest-est-grado').disabled = true;
+        document.getElementById('gest-est-seccion').disabled = true;
+        document.getElementById('lista-estudiantes-gestion-tbody').innerHTML = `
+            <tr>
+                <td colspan="4" style="padding: 24px; text-align: center; color: #94a3b8; font-weight: 500; font-style: italic; background: #ffffff;">
+                    Establezca los filtros superiores para auditar la nómina de estudiantes.
+                </td>
+            </tr>`;
+    }
+
+    function cargarGradosEstudiantes() {
+        const nivel = document.getElementById('gest-est-nivel').value;
+        const gradoSelect = document.getElementById('gest-est-grado');
+        const secSelect = document.getElementById('gest-est-seccion');
+        
+        gradoSelect.innerHTML = '<option value="">Seleccione...</option>';
+        secSelect.innerHTML = '<option value="">Seleccione...</option>';
+        secSelect.disabled = true;
+
+        if (!nivel) { gradoSelect.disabled = true; return; }
+
+        const grados = nivel === 'Primaria' ? ['1°', '2°', '3°', '4°', '5°', '6°'] : ['1°', '2°', '3°', '4°', '5°'];
+        grados.forEach(g => {
+            const opt = document.createElement('option');
+            opt.value = g; opt.textContent = g;
+            gradoSelect.appendChild(opt);
+        });
+        gradoSelect.disabled = false;
+    }
+
+    async function cargarSeccionesEstudiantes() {
+        const nivel = document.getElementById('gest-est-nivel').value;
+        const grado = document.getElementById('gest-est-grado').value;
+        const secSelect = document.getElementById('gest-est-seccion');
+        secSelect.innerHTML = '<option value="">Seleccione...</option>';
+
+        if (!nivel || !grado) { secSelect.disabled = true; return; }
+
+        try {
+            // BLINDAJE: Si el año lectivo no está en caché, lo consulta directamente en Supabase
+            if (!window.evalAnioActivo) {
+                const { data: anioReg, error: errA } = await supabaseClient
+                    .from('anio_academico')
+                    .select('*')
+                    .eq('estado', 'ACTIVO')
+                    .single();
+                if (errA) throw errA;
+                window.evalAnioActivo = anioReg;
+            }
+
+            const { data, error } = await supabaseClient
+                .from('secciones')
+                .select('id_sec, nombre_sec')
+                .eq('nivel', nivel)
+                .eq('grado', grado)
+                .eq('id_anio', window.evalAnioActivo.id_anio);
+
+            if (error) throw error;
+            data?.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s.id_sec; opt.textContent = `Sección "${s.nombre_sec}"`;
+                secSelect.appendChild(opt);
+            });
+            secSelect.disabled = false;
+        } catch (err) {
+            console.error("Error cargando combinaciones de aulas:", err.message);
+        }
+    }
+
+    async function abrirModalTraslado(idEst, nombreCompleto) {
+        window.alumnoTrasladoSeleccionado = idEst;
+        document.getElementById('modal-traslado-alumno-nombre').innerText = nombreCompleto;
+
+        const nivel = document.getElementById('gest-est-nivel').value;
+        const grado = document.getElementById('gest-est-grado').value;
+        const currentSecId = document.getElementById('gest-est-seccion').value;
+        const modalSelect = document.getElementById('modal-traslado-destino-select');
+
+        modalSelect.innerHTML = '<option value="">Cargando aulas paralelas...</option>';
+
+        try {
+            // BLINDAJE: Sincronización analítica del año activo
+            if (!window.evalAnioActivo) {
+                const { data: anioReg, error: errA } = await supabaseClient
+                    .from('anio_academico')
+                    .select('*')
+                    .eq('estado', 'ACTIVO')
+                    .single();
+                if (errA) throw errA;
+                window.evalAnioActivo = anioReg;
+            }
+
+            const { data, error } = await supabaseClient
+                .from('secciones')
+                .select('id_sec, nombre_sec')
+                .eq('nivel', nivel)
+                .eq('grado', grado)
+                .eq('id_anio', window.evalAnioActivo.id_anio)
+                .neq('id_sec', currentSecId); // Excluye el aula de origen actual
+
+            if (error) throw error;
+
+            if (!data || data.length === 0) {
+                modalSelect.innerHTML = '<option value="">No hay secciones paralelas creadas</option>';
+            } else {
+                modalSelect.innerHTML = '<option value="">Seleccione aula destino...</option>' + 
+                    data.map(s => `<option value="${s.id_sec}">Sección "${s.nombre_sec}"</option>`).join('');
+            }
+
+            document.getElementById('modal-traslado-estudiante').style.display = 'flex';
+        } catch (err) {
+            console.error("Fallo abriendo modal de traslado:", err.message);
+        }
+    }
+
+    async function listarEstudiantesPorSeccion() {
+        const idSec = document.getElementById('gest-est-seccion').value;
+        const tbody = document.getElementById('lista-estudiantes-gestion-tbody');
+
+        if (!idSec) return alert("Por favor, seleccione el Nivel, Grado y Sección.");
+        tbody.innerHTML = '<tr><td colspan="4" style="padding: 20px; text-align: center; font-weight: 600; color: #475569;">Buscando registros en Supabase...</td></tr>';
+
+        try {
+            const { data, error } = await supabaseClient
+                .from('matriculas')
+                .select('id_est, siagie_verificado, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)')
+                .eq('id_sec', idSec)
+                .eq('estado', 'ACTIVO');
+
+            if (error) throw error;
+            window.cacheEstudiantesSeccionActual = data || [];
+
+            if (window.cacheEstudiantesSeccionActual.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" style="padding: 24px; text-align: center; color: #64748b; font-weight: 500;">No se encontraron estudiantes activos matriculados en esta sección.</td></tr>';
+                return;
+            }
+
+            // Ordenar alfabéticamente
+            window.cacheEstudiantesSeccionActual.sort((a, b) => {
+                const nomA = `${a.estudiantes?.apellido_paterno} ${a.estudiantes?.apellido_materno}`.trim();
+                const nomB = `${b.estudiantes?.apellido_paterno} ${b.estudiantes?.apellido_materno}`.trim();
+                return nomA.localeCompare(nomB);
+            });
+
+            tbody.innerHTML = window.cacheEstudiantesSeccionActual.map(m => {
+                const nombre = `${m.estudiantes?.apellido_paterno || ''} ${m.estudiantes?.apellido_materno || ''}, ${m.estudiantes?.nombres || ''}`.toUpperCase().trim();
+                return `
+                    <tr style="border-bottom: 1px solid #e2e8f0; background: #ffffff;">
+                        <td style="padding: 10px 16px; font-weight: 700; color: #1e293b;">${nombre}</td>
+                        <td style="padding: 10px 16px; color: #475569; font-weight: 600;">${m.estudiantes?.dni || '────────'}</td>
+                        <td style="padding: 10px 16px; text-align: center;">
+                            <input type="checkbox" ${m.siagie_verificado ? 'checked' : ''} onchange="toggleVerificacionSiagie('${m.id_est}', ${idSec}, this.checked)" style="width: 16px; height: 16px; cursor: pointer;">
+                        </td>
+                        <td style="padding: 10px 16px; text-align: center;">
+                            <button type="button" onclick="abrirModalTraslado('${m.id_est}', '${nombre}')" style="background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; font-size: 0.78rem; font-weight: 700; padding: 4px 10px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
+                                <span class="material-symbols-outlined" style="font-size:14px;">sync_alt</span> Trasladar
+                            </button>
+                        </td>
+                    </tr>`;
+            }).join('');
+
+        } catch (err) {
+            console.error("Error listando nómina:", err.message);
+            tbody.innerHTML = '<tr><td colspan="4" style="padding: 20px; text-align: center; color: #ef4444;">Fallo al procesar la nómina escolar.</td></tr>';
+        }
+    }
+
+    async function toggleVerificacionSiagie(idEst, idSec, checkedEstado) {
+        try {
+            const { error } = await supabaseClient
+                .from('matriculas')
+                .update({ siagie_verificado: checkedEstado })
+                .eq('id_est', idEst)
+                .eq('id_sec', idSec)
+                .eq('estado', 'ACTIVO');
+
+            if (error) throw error;
+        } catch (err) {
+            console.error("Error actualizando flag SIAGIE:", err.message);
+            alert("Error de red: No se pudo sincronizar la validación con el servidor.");
+        }
+    }
+
     
+
+    function cerrarModalTraslado() {
+        window.alumnoTrasladoSeleccionado = null;
+        document.getElementById('modal-traslado-estudiante').style.display = 'none';
+    }
+
+    async function procesarCambioSeccion() {
+        const idNuevaSec = document.getElementById('modal-traslado-destino-select').value;
+        const idSecActual = document.getElementById('gest-est-seccion').value;
+
+        if (!idNuevaSec) return alert("Por favor, elija una sección de destino válida.");
+
+        try {
+            const { error } = await supabaseClient
+                .from('matriculas')
+                .update({ id_sec: idNuevaSec })
+                .eq('id_est', window.alumnoTrasladoSeleccionado)
+                .eq('id_sec', idSecActual)
+                .eq('estado', 'ACTIVO');
+
+            if (error) throw error;
+
+            alert("Estudiante reasignado de sección de manera exitosa.");
+            cerrarModalTraslado();
+            await listarEstudiantesPorSeccion(); // Refrescar la tabla actual
+        } catch (err) {
+            console.error("Error al trasladar estudiante:", err.message);
+            alert("Fallo transaccional al procesar el traslado: " + err.message);
+        }
+    }
+
+    //========================================================================
+    /**
+     * REGLA DE SEGURIDAD VISUAL: Evalúa la matriz de permisos cargada en la sesión
+     * y muestra u oculta físicamente las opciones del menú lateral (Sidebar).
+     
+    function aplicarPermisosMenuSidebar() {
+        const esAdministradorGlobal = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const permisosUsuario = window.misPermisosUsuario || [];
+
+        // Diccionario relacional: Mapea el ID de la etiqueta HTML con el SLUG del permiso oficial de Supabase
+        const mapeoModulosProtegidos = {
+            'menu-marcar-asistencia': 'marcar-asistencia',
+            'menu-evaluacion': 'evaluacion',
+            'menu-estudiantes-gestion': 'estudiantes-gestion',
+            'menu-configuracion': 'configuracion'
+        };
+
+        // Recorrer la matriz de módulos configurados
+        Object.keys(mapeoModulosProtegidos).forEach(idMenuHTML => {
+            const elementoLI = document.getElementById(idMenuHTML);
+            
+            if (elementoLI) {
+                const slugRequerido = mapeoModulosProtegidos[idMenuHTML];
+
+                // Condición: Si el usuario es administrador global o posee el slug de acceso en su rol, se muestra
+                if (esAdministradorGlobal || permisosUsuario.includes(slugRequerido)) {
+                    elementoLI.style.display = 'block';
+                } else {
+                    elementoLI.style.display = 'none'; // Se oculta por completo de la vista
+                }
+            }
+        });
+    }
+    */
+
+
+    //==================================================================================
+    /**
+     * SISTEMA DINÁMICO DE SEGURIDAD UI: Oculta o muestra las opciones 
+     * del menú lateral basándose en el rol y matriz de permisos del usuario conectado.
+     */
+    function aplicarVisibilidadMenuSidebar() {
+        const esAdministradorGlobal = window.miRolUsuario === 'ADMINISTRADOR' || window.miRolUsuario === 'ADMIN';
+        const permisosAsignados = window.misPermisosUsuario || [];
+        const tieneTutoriaAsignada = window.misSeccionesTutoria && window.misSeccionesTutoria.length > 0;
+
+        // Diccionario asociativo: "Slug del permiso / sección" => "ID del elemento <li> en el HTML"
+        const mapeoModulosProtegidos = {
+            'marcar-asistencia': 'menu-marcar-asistencia',
+            'evaluacion': 'menu-evaluacion',
+            'estudiantes-gestion': 'menu-estudiantes-gestion',
+            'configuracion': 'menu-configuracion'
+        };
+
+        // 1. Evaluar módulos estándar protegidos por políticas de rol o permisos asignados
+        Object.keys(mapeoModulosProtegidos).forEach(slug => {
+            const elementoLi = document.getElementById(mapeoModulosProtegidos[slug]);
+            if (elementoLi) {
+                // Si es administrador global o el slug del permiso está en su catálogo, se muestra
+                if (esAdministradorGlobal || permisosAsignados.includes(slug)) {
+                    elementoLi.style.display = 'block';
+                } else {
+                    elementoLi.style.display = 'none'; // Desaparece por completo de la barra lateral
+                }
+            }
+        });
+
+        // 2. Evaluar blindaje de módulo específico para "Ver Sección" (Tutoría escolar)
+        const elementoVerSeccion = document.getElementById('menu-ver-seccion');
+        if (elementoVerSeccion) {
+            if (esAdministradorGlobal || tieneTutoriaAsignada) {
+                elementoVerSeccion.style.display = 'block';
+            } else {
+                elementoVerSeccion.style.display = 'none';
+            }
+        }
+    }
