@@ -1971,7 +1971,8 @@ function inicializarFechaReporte() {
             document.getElementById('user-welcome').innerText = `¡Hola, ${rolFormateado} ${usuario.nombre_completo}!`;
 
             // GUARDAR EL ROL GLOBALMENTE EN MAYÚSCULAS PARA RESPALDO DE SEGURIDAD INTERNA
-            window.miRolUsuario = nombreRol; 
+            window.miRolUsuario = nombreRol;
+            window.miIdRolUsuario = usuario.id_rol; 
             // =================================================================
 
             // Consulta dinámica de permisos por tabla
@@ -2420,7 +2421,7 @@ function inicializarFechaReporte() {
         });
 
         // =================================================================
-        // NUEVO: CONTROL EXCLUSIVO PARA EL MÓDULO "VER SECCIÓN" (TUTORÍA)
+        // CONTROL EXCLUSIVO PARA EL MÓDULO "VER SECCIÓN" (TUTORÍA)
         // =================================================================
         const enlaceVerSeccion = document.querySelector(`.nav-links a[onclick*="ver-seccion"]`);
         if (enlaceVerSeccion) {
@@ -2428,23 +2429,26 @@ function inicializarFechaReporte() {
             if (itemListaVerSeccion) {
                 const tieneTutoriaAsignada = window.misSeccionesTutoria && window.misSeccionesTutoria.length > 0;
 
-                // Se muestra únicamente si es Administrador O si es Tutor activo
                 if (esAdmin || tieneTutoriaAsignada) {
                     itemListaVerSeccion.style.display = '';
                 } else {
-                    itemListaVerSeccion.style.display = 'none'; // Ocultado por completo
+                    itemListaVerSeccion.style.display = 'none';
                 }
             }
         }
 
-        // --- NUEVO: CONTROL PARA EL MÓDULO "MI PROGRESO" (ADMIN / ESTUDIANTE) ---
+        // =================================================================
+        // CONTROL PARA EL MÓDULO "MI PROGRESO" (ADMIN / ESTUDIANTE / PERMISOS)
+        // =================================================================
         const enlaceProgreso = document.querySelector(`.nav-links a[onclick*="mi-progreso"]`);
         if (enlaceProgreso) {
             const itemListaProgreso = enlaceProgreso.closest('li');
             if (itemListaProgreso) {
-                // Permitimos ver la opción si es Administrador (para buscar) o si es un estudiante/padre en el futuro
-                if (esAdmin || idRol == 5) {
-                    itemListaProgreso.style.display = '';
+                const permisosProgreso = ['progreso_individual', 'progreso_seccion', 'progreso_consolidado'];
+                const tieneAccesoProgreso = Array.isArray(permisosSlugs) && permisosSlugs.some(slug => permisosProgreso.includes(slug));
+
+                if (esAdmin || idRol == 5 || tieneAccesoProgreso) {
+                    itemListaProgreso.style.display = 'block';
                 } else {
                     itemListaProgreso.style.display = 'none';
                 }
@@ -3749,25 +3753,24 @@ async function eliminarFeriado(id) {
         // =================================================================
         // INTERCEPTOR DE SEGURIDAD CON BYPASS PARA ADMINISTRADORES
         // =================================================================
-        const seccionesProtegidas = ['marcar-asistencia', 'configuracion','estudiantes-gestion'];
+        const seccionesProtegidas = ['marcar-asistencia', 'configuracion', 'estudiantes-gestion'];
 
         if (seccionesProtegidas.includes(sectionId)) {
             if (!esAdministradorGlobal) {
                 if (!window.misPermisosUsuario || !window.misPermisosUsuario.includes(sectionId)) {
                     alert("Acceso Restringido: Su rol de usuario no cuenta con autorización para ingresar a este módulo.");
-                    return; // Bloqueo
+                    return;
                 }
             }
         }
 
-
-        // MODIFICADO: "Evaluación" permite entrar si tiene permiso para REGISTRAR o para VISUALIZAR
+        // "Evaluación" permite entrar si tiene permiso para REGISTRAR o para VISUALIZAR
         if (sectionId === 'evaluacion' && !esAdministradorGlobal) {
             const puedeEntrarEvaluacion = permisosUsuario.includes('evaluacion') ||
                                         permisosUsuario.includes('evaluacion-ver-auxiliares');
             if (!puedeEntrarEvaluacion) {
                 alert("Acceso Restringido: Su rol de usuario no cuenta con autorización para ingresar a este módulo.");
-                return; // Bloqueo
+                return;
             }
         }
 
@@ -3778,12 +3781,27 @@ async function eliminarFeriado(id) {
             const tieneTutoriaAsignada = window.misSeccionesTutoria && window.misSeccionesTutoria.length > 0;
             if (!tieneTutoriaAsignada) {
                 alert("Acceso Restringido: Este módulo está disponible únicamente para Docentes con carga de Tutoría.");
-                return; // Bloqueo absoluto
+                return;
             }
         }
 
         // =================================================================
-        // NUEVO: ACTUALIZACIÓN DINÁMICA DEL TÍTULO DE LA TOP-BAR
+        // BLINDAJE DE ACCESO PARA EL MÓDULO "MI PROGRESO"
+        // =================================================================
+        if (sectionId === 'mi-progreso' && !esAdministradorGlobal) {
+            const permisosProgreso = ['progreso_individual', 'progreso_seccion', 'progreso_consolidado'];
+            const tieneAccesoProgreso = permisosUsuario.some(slug => permisosProgreso.includes(slug));
+            const rolActual = String(window.miRolUsuario || '').trim().toUpperCase();
+            const esEstudianteOPadre = ['ESTUDIANTE', 'PADRE', 'RESPONSABLE'].includes(rolActual) || window.miIdRolUsuario == 5;
+
+            if (!esEstudianteOPadre && !tieneAccesoProgreso) {
+                alert("Acceso Restringido: Su rol de usuario no cuenta con autorización para ingresar a Mi Progreso.");
+                return;
+            }
+        }
+
+        // =================================================================
+        // ACTUALIZACIÓN DINÁMICA DEL TÍTULO DE LA TOP-BAR
         // =================================================================
         const titulosModulos = {
             'dashboard': 'Dashboard',
@@ -3800,7 +3818,6 @@ async function eliminarFeriado(id) {
         if (elTituloTopBar && titulosModulos[sectionId]) {
             elTituloTopBar.innerText = titulosModulos[sectionId];
         }
-        // =================================================================
 
         // 1. Ocultar todas las secciones
         document.querySelectorAll('.app-section').forEach(section => {
@@ -4986,6 +5003,11 @@ async function eliminarFeriado(id) {
      * Inicializa la sección y cachea la lista global de alumnos activos
      */
     async function inicializarSeccionProgreso() {
+        // 1. Ocultar pestañas según los permisos del rol actual
+        if (typeof aplicarPermisosPestanasProgreso === 'function') {
+            aplicarPermisosPestanasProgreso();
+        }
+        
         const inputBuscar = document.getElementById('progreso-buscar-input');
         inputBuscar.value = '';
         inputBuscar.disabled = true;
@@ -5346,26 +5368,109 @@ async function eliminarFeriado(id) {
     window.idRuleFusionEditando = null;  // Almacena el ID del registro que se está editando
 
     /**
-     * Gobierna el intercambio de los 3 entornos principales de jerarquía superior
+     * Gobierna el intercambio de entornos principales de jerarquía superior
+     */
+    /**
+     * Verifica si el usuario actual es Administrador o tiene habilitado un permiso específico
+     */
+    function tienePermisoProgreso(permisoRequerido) {
+        const rolActual = String(window.miRolUsuario || '').trim().toUpperCase();
+        
+        // El administrador siempre tiene acceso total
+        if (rolActual === 'ADMINISTRADOR' || rolActual === 'ADMIN') {
+            return true;
+        }
+
+        // La configuración sigue siendo exclusiva para administradores
+        if (permisoRequerido === 'progreso_config') {
+            return false;
+        }
+
+        const listaPermisos = Array.isArray(window.misPermisosUsuario) ? window.misPermisosUsuario : [];
+        return listaPermisos.includes(permisoRequerido);
+    }
+
+    /**
+     * Oculta las pestañas de Mi Progreso que el rol actual no tiene permitidas
+     * y activa automáticamente la primera pestaña disponible.
+     */
+    async function aplicarPermisosPestanasProgreso() {
+        const pestanas = [
+            { tipo: 'individual', btnId: 'btn-main-tab-individual', divId: 'entorno-progreso-individual', permiso: 'progreso_individual' },
+            { tipo: 'seccion',     btnId: 'btn-main-tab-seccion',     divId: 'entorno-progreso-seccion',     permiso: 'progreso_seccion' },
+            { tipo: 'consolidado', btnId: 'btn-main-tab-consolidado', divId: 'entorno-progreso-consolidado', permiso: 'progreso_consolidado' },
+            { tipo: 'config',      btnId: 'btn-main-tab-config',      divId: 'entorno-progreso-config',      permiso: 'progreso_config' }
+        ];
+
+        let primeraPermitida = null;
+
+        pestanas.forEach(p => {
+            const btn = document.getElementById(p.btnId);
+            const contenedor = document.getElementById(p.divId);
+            const autorizado = tienePermisoProgreso(p.permiso);
+
+            if (btn) {
+                btn.style.display = autorizado ? '' : 'none';
+            }
+            if (!autorizado && contenedor) {
+                contenedor.style.display = 'none';
+            }
+            if (autorizado && !primeraPermitida) {
+                primeraPermitida = p.tipo;
+            }
+        });
+
+        // Si el usuario tiene al menos una pestaña permitida, abrimos la primera disponible
+        if (primeraPermitida) {
+            await cambiarMainTabProgreso(primeraPermitida);
+        }
+    }
+
+    /**
+     * Cambia entre pestañas de Mi Progreso validando antes los permisos del rol
      */
     async function cambiarMainTabProgreso(tipoEntorno) {
-        document.getElementById('btn-main-tab-individual').classList.remove('active');
-        document.getElementById('btn-main-tab-seccion').classList.remove('active');
-        document.getElementById('btn-main-tab-config').classList.remove('active');
+        const mapaPermisos = {
+            individual: 'progreso_individual',
+            seccion: 'progreso_seccion',
+            consolidado: 'progreso_consolidado',
+            config: 'progreso_config'
+        };
+
+        const permisoNecesario = mapaPermisos[tipoEntorno];
+        if (permisoNecesario && !tienePermisoProgreso(permisoNecesario)) {
+            alert("No tienes permisos de rol para acceder a esta pestaña.");
+            return;
+        }
+
+        document.getElementById('btn-main-tab-individual')?.classList.remove('active');
+        document.getElementById('btn-main-tab-seccion')?.classList.remove('active');
+        document.getElementById('btn-main-tab-consolidado')?.classList.remove('active');
+        document.getElementById('btn-main-tab-config')?.classList.remove('active');
         
-        document.getElementById('entorno-progreso-individual').style.display = 'none';
-        document.getElementById('entorno-progreso-seccion').style.display = 'none';
-        document.getElementById('entorno-progreso-config').style.display = 'none';
+        const elInd = document.getElementById('entorno-progreso-individual');
+        const elSec = document.getElementById('entorno-progreso-seccion');
+        const elCons = document.getElementById('entorno-progreso-consolidado');
+        const elCfg = document.getElementById('entorno-progreso-config');
+
+        if (elInd) elInd.style.display = 'none';
+        if (elSec) elSec.style.display = 'none';
+        if (elCons) elCons.style.display = 'none';
+        if (elCfg) elCfg.style.display = 'none';
 
         if (tipoEntorno === 'individual') {
-            document.getElementById('btn-main-tab-individual').classList.add('active');
-            document.getElementById('entorno-progreso-individual').style.display = 'block';
+            document.getElementById('btn-main-tab-individual')?.classList.add('active');
+            if (elInd) elInd.style.display = 'block';
         } else if (tipoEntorno === 'seccion') {
-            document.getElementById('btn-main-tab-seccion').classList.add('active');
-            document.getElementById('entorno-progreso-seccion').style.display = 'block';
+            document.getElementById('btn-main-tab-seccion')?.classList.add('active');
+            if (elSec) elSec.style.display = 'block';
+        } else if (tipoEntorno === 'consolidado') {
+            document.getElementById('btn-main-tab-consolidado')?.classList.add('active');
+            if (elCons) elCons.style.display = 'block';
+            await inicializarTabConsolidado();
         } else if (tipoEntorno === 'config') {
-            document.getElementById('btn-main-tab-config').classList.add('active');
-            document.getElementById('entorno-progreso-config').style.display = 'block';
+            document.getElementById('btn-main-tab-config')?.classList.add('active');
+            if (elCfg) elCfg.style.display = 'block';
             inicializarTabConfigFusiones();
         }
     }
@@ -6582,7 +6687,7 @@ async function eliminarFeriado(id) {
             }
         });
 
-        // 2. MODIFICADO: "Evaluación" se muestra en el menú si tiene permiso de REGISTRAR o de VISUALIZAR
+        // 2. "Evaluación" se muestra en el menú si tiene permiso de REGISTRAR o de VISUALIZAR
         const elementoEvaluacion = document.getElementById('menu-evaluacion');
         if (elementoEvaluacion) {
             const puedeEvaluacion = permisosAsignados.includes('evaluacion') ||
@@ -6603,4 +6708,1737 @@ async function eliminarFeriado(id) {
                 elementoVerSeccion.style.display = 'none';
             }
         }
+
+        // 4. Control de visibilidad para "Mi Progreso"
+        const elementoProgreso = document.getElementById('menu-mi-progreso') ||
+                                 document.querySelector(`.nav-links a[onclick*="mi-progreso"]`)?.closest('li');
+        if (elementoProgreso) {
+            const permisosProgreso = ['progreso_individual', 'progreso_seccion', 'progreso_consolidado'];
+            const tieneAccesoProgreso = permisosAsignados.some(slug => permisosProgreso.includes(slug));
+            const rolActual = String(window.miRolUsuario || '').trim().toUpperCase();
+            const esEstudianteOPadre = ['ESTUDIANTE', 'PADRE', 'RESPONSABLE'].includes(rolActual) || window.miIdRolUsuario == 5;
+
+            if (esAdministradorGlobal || esEstudianteOPadre || tieneAccesoProgreso) {
+                elementoProgreso.style.display = 'block';
+            } else {
+                elementoProgreso.style.display = 'none';
+            }
+        }
+    }
+
+
+
+    //==========================================================================================
+    // =================================================================
+    // MOTOR PESTAÑA CONSOLIDADO (MI PROGRESO)
+    // Filtra por Año, Periodo, Nivel, Grado y Sección (o Todas)
+    // =================================================================
+    window.consProgresoState = {
+        inicializado: false,
+        seccionesAnio: [],
+        ultimoHtmlPrint: '',
+        ultimoDatosExcel: null
+    };
+
+    function limpiarTablaConsolidado() {
+        const cont = document.getElementById('progreso-cons-tabla-contenedor');
+        const empty = document.getElementById('progreso-cons-empty-state');
+        const btnPrint = document.getElementById('btn-imprimir-consolidado');
+        const btnExcel = document.getElementById('btn-exportar-consolidado-excel');
+        if (cont) cont.style.display = 'none';
+        if (empty) empty.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        if (btnExcel) btnExcel.style.display = 'none';
+        window.consProgresoState.ultimoDatosExcel = null;
+    }
+
+    /**
+     * Inicializa el selector de Años Académicos seleccionando por defecto el estado 'ACTIVO'
+     */
+    async function inicializarTabConsolidado() {
+        const selAnio = document.getElementById('progreso-cons-anio');
+        if (!selAnio) return;
+
+        selAnio.innerHTML = '<option value="">Cargando años...</option>';
+        limpiarTablaConsolidado();
+
+        try {
+            const [resAnios, resEscalas] = await Promise.all([
+                supabaseClient
+                    .from('anio_academico')
+                    .select('*')
+                    .order('created_at', { ascending: false }),
+                window.evalEscalasCalificacion && window.evalEscalasCalificacion.length > 0
+                    ? Promise.resolve({ data: window.evalEscalasCalificacion })
+                    : supabaseClient.from('escalas_calificacion').select('*').order('valor_decimal', { ascending: false })
+            ]);
+
+            if (resAnios.error) throw resAnios.error;
+            if (resEscalas.error) throw resEscalas.error;
+
+            window.evalEscalasCalificacion = resEscalas.data || [];
+            const anios = resAnios.data || [];
+
+            if (anios.length === 0) {
+                selAnio.innerHTML = '<option value="">Sin años registrados</option>';
+                return;
+            }
+
+            // Buscar el año académico con estado 'ACTIVO'
+            const anioActivo = anios.find(a => String(a.estado || '').trim().toUpperCase() === 'ACTIVO');
+
+            selAnio.innerHTML = '<option value="">Seleccione Año...</option>' +
+                anios.map(a => {
+                    const etiqueta = a.nombre || a.nombre_anio || `Año ${a.id_anio}`;
+                    const esActivo = anioActivo && String(a.id_anio) === String(anioActivo.id_anio);
+                    return `<option value="${a.id_anio}" ${esActivo ? 'selected' : ''}>${escaparHtmlDash(etiqueta)}${esActivo ? ' (Activo)' : ''}</option>`;
+                }).join('');
+
+            window.consProgresoState.inicializado = true;
+
+            // Seleccionar explícitamente el año activo y cargar sus periodos y niveles
+            if (anioActivo) {
+                selAnio.value = String(anioActivo.id_anio);
+                await onCambiarAnioConsolidado();
+            }
+        } catch (err) {
+            console.error("Error inicializando pestaña Consolidado:", err);
+            selAnio.innerHTML = '<option value="">Error al cargar años</option>';
+        }
+    }
+
+    /**
+     * Al cambiar el Año Académico: carga Periodos (seleccionando activo === true) y Niveles
+     */
+    async function onCambiarAnioConsolidado() {
+        const idAnio = document.getElementById('progreso-cons-anio')?.value;
+        const selPeriodo = document.getElementById('progreso-cons-periodo');
+        const selNivel = document.getElementById('progreso-cons-nivel');
+        const selGrado = document.getElementById('progreso-cons-grado');
+        const selSeccion = document.getElementById('progreso-cons-seccion');
+
+        limpiarTablaConsolidado();
+
+        selPeriodo.innerHTML = '<option value="">Seleccione...</option>';
+        selNivel.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+
+        selPeriodo.disabled = true;
+        selNivel.disabled = true;
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!idAnio) return;
+
+        selPeriodo.innerHTML = '<option value="">Cargando...</option>';
+        selNivel.innerHTML = '<option value="">Cargando...</option>';
+
+        try {
+            const [resPeriodos, resSecciones] = await Promise.all([
+                supabaseClient
+                    .from('periodos_evaluacion')
+                    .select('id_periodo, nombre_periodo, activo, fecha_inicio')
+                    .eq('id_anio', idAnio)
+                    .order('fecha_inicio', { ascending: true }),
+                supabaseClient
+                    .from('secciones')
+                    .select('id_sec, nivel, grado, nombre_sec')
+                    .eq('id_anio', idAnio)
+            ]);
+
+            if (resPeriodos.error) throw resPeriodos.error;
+            if (resSecciones.error) throw resSecciones.error;
+
+            const periodos = resPeriodos.data || [];
+            window.consProgresoState.seccionesAnio = resSecciones.data || [];
+
+            // Buscar el periodo con activo === true en Supabase
+            const periodoActivo = periodos.find(p => p.activo === true || p.activo === 'true' || p.activo === 1);
+
+            selPeriodo.innerHTML = '<option value="">Seleccione Periodo...</option>' +
+                periodos.map(p => {
+                    const esPeriodoActivo = periodoActivo && String(p.id_periodo) === String(periodoActivo.id_periodo);
+                    return `<option value="${p.id_periodo}" ${esPeriodoActivo ? 'selected' : ''}>${escaparHtmlDash(p.nombre_periodo)}${esPeriodoActivo ? ' (Activo)' : ''}</option>`;
+                }).join('');
+            selPeriodo.disabled = false;
+
+            if (periodoActivo) {
+                selPeriodo.value = String(periodoActivo.id_periodo);
+            }
+
+            const nivelesUnicos = [...new Set(window.consProgresoState.seccionesAnio.map(s => s.nivel).filter(Boolean))]
+                .sort((a, b) => a.localeCompare(b, 'es'));
+
+            selNivel.innerHTML = '<option value="">Seleccione Nivel...</option>' +
+                nivelesUnicos.map(n => `<option value="${escaparHtmlDash(n)}">${escaparHtmlDash(n)}</option>`).join('');
+            selNivel.disabled = false;
+
+        } catch (err) {
+            console.error("Error cargando periodos/niveles del año:", err);
+            selPeriodo.innerHTML = '<option value="">Error al cargar</option>';
+            selNivel.innerHTML = '<option value="">Error al cargar</option>';
+        }
+    }
+
+    /**
+     * Al cambiar el Nivel: carga los Grados disponibles en ese año y nivel
+     */
+    function onCambiarNivelConsolidado() {
+        const nivel = document.getElementById('progreso-cons-nivel')?.value;
+        const selGrado = document.getElementById('progreso-cons-grado');
+        const selSeccion = document.getElementById('progreso-cons-seccion');
+
+        limpiarTablaConsolidado();
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!nivel) return;
+
+        const gradosUnicos = [...new Set(
+            window.consProgresoState.seccionesAnio
+                .filter(s => s.nivel === nivel)
+                .map(s => s.grado)
+                .filter(Boolean)
+        )].sort((a, b) => String(a).localeCompare(String(b), 'es', { numeric: true }));
+
+        selGrado.innerHTML = '<option value="">Seleccione Grado...</option>' +
+            gradosUnicos.map(g => `<option value="${escaparHtmlDash(g)}">${escaparHtmlDash(g)}</option>`).join('');
+        selGrado.disabled = false;
+    }
+
+    /**
+     * Al cambiar el Grado: carga las Secciones + la opción "Todas las secciones"
+     */
+    function onCambiarGradoConsolidado() {
+        const nivel = document.getElementById('progreso-cons-nivel')?.value;
+        const grado = document.getElementById('progreso-cons-grado')?.value;
+        const selSeccion = document.getElementById('progreso-cons-seccion');
+
+        limpiarTablaConsolidado();
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.disabled = true;
+
+        if (!nivel || !grado) return;
+
+        const seccionesFiltradas = window.consProgresoState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado)
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesFiltradas.length === 0) {
+            selSeccion.innerHTML = '<option value="">Sin secciones</option>';
+            return;
+        }
+
+        selSeccion.innerHTML = `
+            <option value="TODAS">Todas las secciones (${seccionesFiltradas.length})</option>
+            ${seccionesFiltradas.map(s => `<option value="${s.id_sec}">Sección "${escaparHtmlDash(s.nombre_sec)}"</option>`).join('')}
+        `;
+        selSeccion.disabled = false;
+    }
+
+    /**
+     * Genera la tabla consolidada aplicando las reglas de fusión del año seleccionado
+     */
+    async function generarTablaConsolidado() {
+        const selAnio = document.getElementById('progreso-cons-anio');
+        const selPeriodo = document.getElementById('progreso-cons-periodo');
+        const selNivel = document.getElementById('progreso-cons-nivel');
+        const selGrado = document.getElementById('progreso-cons-grado');
+        const selSeccion = document.getElementById('progreso-cons-seccion');
+
+        const idAnio = selAnio?.value;
+        const idPeriodo = selPeriodo?.value;
+        const nivel = selNivel?.value;
+        const grado = selGrado?.value;
+        const idSecSeleccionada = selSeccion?.value;
+
+        if (!idAnio || !idPeriodo || !nivel || !grado || !idSecSeleccionada) {
+            return alert("Por favor, seleccione Año Académico, Periodo, Nivel, Grado y Sección.");
+        }
+
+        const esTodasSecciones = (idSecSeleccionada === 'TODAS');
+        const seccionesObjetivo = window.consProgresoState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado && (esTodasSecciones || String(s.id_sec) === String(idSecSeleccionada)))
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesObjetivo.length === 0) {
+            return alert("No se encontraron secciones válidas para los filtros seleccionados.");
+        }
+
+        const idsSecciones = seccionesObjetivo.map(s => s.id_sec);
+        const mapaNombreSec = new Map(seccionesObjetivo.map(s => [String(s.id_sec), s.nombre_sec || '']));
+
+        const contTabla = document.getElementById('progreso-cons-tabla-contenedor');
+        const emptyState = document.getElementById('progreso-cons-empty-state');
+        const thead = document.getElementById('thead-progreso-consolidado');
+        const tbody = document.getElementById('tbody-progreso-consolidado');
+        const elResumen = document.getElementById('progreso-cons-resumen-bar');
+        const elLeyenda = document.getElementById('progreso-cons-leyenda');
+        const btnPrint = document.getElementById('btn-imprimir-consolidado');
+        const btnExcel = document.getElementById('btn-exportar-consolidado-excel');
+        if (btnExcel) btnExcel.style.display = 'none';
+        window.consProgresoState.ultimoDatosExcel = null;
+
+        emptyState.style.display = 'none';
+        contTabla.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        elResumen.innerHTML = '';
+        elLeyenda.innerHTML = '';
+        thead.innerHTML = '';
+        tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #475569; font-weight: 600;">Compilando áreas fusionadas y calificativos de los estudiantes...</td></tr>';
+
+        try {
+            // 1. Descargar en paralelo: reglas de fusión del año, orden PDF, matrículas activas y asignaciones
+            const [resFusiones, resOrdenPDF, matriculas, asignaciones, resEscalas] = await Promise.all([
+                supabaseClient
+                    .from('config_fusiones')
+                    .select('*')
+                    .eq('id_anio', idAnio)
+                    .order('id_fusion', { ascending: true }),
+                supabaseClient
+                    .from('config_orden_pdf')
+                    .select('orden_elementos, elementos_ocultos')
+                    .eq('id_anio', idAnio)
+                    .maybeSingle(),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('matriculas')
+                        .select('id_est, id_sec, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)')
+                        .in('id_sec', idsSecciones)
+                        .eq('estado', 'ACTIVO')
+                        .order('id_est', { ascending: true })
+                ),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('cursos_asignados')
+                        .select('id_asignacion, id_curso, id_sec, cursos(id_curso, nombre_curso)')
+                        .in('id_sec', idsSecciones)
+                        .eq('id_anio', idAnio)
+                        .order('id_asignacion', { ascending: true })
+                ),
+                window.evalEscalasCalificacion && window.evalEscalasCalificacion.length > 0
+                    ? Promise.resolve({ data: window.evalEscalasCalificacion })
+                    : supabaseClient.from('escalas_calificacion').select('*').order('valor_decimal', { ascending: false })
+            ]);
+
+            if (resFusiones.error) throw resFusiones.error;
+            if (resOrdenPDF.error) throw resOrdenPDF.error;
+            if (resEscalas.error) throw resEscalas.error;
+
+            window.evalEscalasCalificacion = resEscalas.data || [];
+
+            // Mapear estudiantes activos y ordenarlos por Sección y luego alfabéticamente
+            const alumnos = (matriculas || []).map(m => {
+                const est = m.estudiantes || {};
+                const idEst = m.id_est || est.id_est;
+                return {
+                    id_est: String(idEst),
+                    id_sec: String(m.id_sec),
+                    nombre_sec: mapaNombreSec.get(String(m.id_sec)) || '',
+                    dni: est.dni || '',
+                    nombre_completo: `${est.apellido_paterno || ''} ${est.apellido_materno || ''}, ${est.nombres || ''}`.toUpperCase().trim()
+                };
+            }).sort((a, b) => {
+                if (esTodasSecciones) {
+                    const compSec = a.nombre_sec.localeCompare(b.nombre_sec, 'es');
+                    if (compSec !== 0) return compSec;
+                }
+                return a.nombre_completo.localeCompare(b.nombre_completo, 'es');
+            });
+
+            if (alumnos.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay estudiantes con matrícula ACTIVA en la selección elegida.</td></tr>';
+                return;
+            }
+
+            if (!asignaciones || asignaciones.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay cursos asignados para las secciones seleccionadas.</td></tr>';
+                return;
+            }
+
+            // 2. Descargar competencias y calificaciones del periodo (paginado)
+            const idsCursosUnicos = [...new Set(asignaciones.map(a => a.id_curso).filter(Boolean))];
+            const idsAsignaciones = asignaciones.map(a => a.id_asignacion);
+            const idsEstudiantes = alumnos.map(a => a.id_est);
+
+            const [competencias, calificaciones] = await Promise.all([
+                idsCursosUnicos.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('competencias')
+                            .select('id_competencia, id_curso, descripcion_competencia')
+                            .in('id_curso', idsCursosUnicos)
+                            .order('id_competencia', { ascending: true })
+                    )
+                    : Promise.resolve([]),
+                idsAsignaciones.length > 0 && idsEstudiantes.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('calificaciones')
+                            .select('id_est, id_asignacion, id_competencia, id_escala')
+                            .eq('id_periodo', idPeriodo)
+                            .in('id_asignacion', idsAsignaciones)
+                            .in('id_est', idsEstudiantes)
+                            .order('id_nota', { ascending: true })
+                    )
+                    : Promise.resolve([])
+            ]);
+
+            // 3. Construir índices rápidos en memoria
+            // Mapa: "id_sec:id_curso" -> id_asignacion
+            const asigPorSecYCurso = new Map();
+            const cursosCatalogo = new Map();
+            asignaciones.forEach(a => {
+                asigPorSecYCurso.set(`${a.id_sec}:${a.id_curso}`, String(a.id_asignacion));
+                if (!cursosCatalogo.has(String(a.id_curso))) {
+                    cursosCatalogo.set(String(a.id_curso), a.cursos?.nombre_curso || `Curso #${a.id_curso}`);
+                }
+            });
+
+            // Mapa: id_curso -> Array ordenado de competencias
+            const compsPorCurso = new Map();
+            competencias.forEach(c => {
+                const k = String(c.id_curso);
+                if (!compsPorCurso.has(k)) compsPorCurso.set(k, []);
+                compsPorCurso.get(k).push(c);
+            });
+
+            // Mapa: "id_est:id_asignacion:id_competencia" -> id_escala
+            const notasIndex = new Map();
+            calificaciones.forEach(n => {
+                if (n.id_escala && String(n.id_escala).trim() !== '') {
+                    notasIndex.set(`${n.id_est}:${n.id_asignacion}:${n.id_competencia}`, String(n.id_escala).trim().toUpperCase());
+                }
+            });
+
+            // 4. Aplicar reglas de fusión y orden oficial del Año Académico
+            const reglasFusion = (resFusiones.data || []).map(item => ({
+                id: item.id_fusion,
+                nombre: item.nombre_fusion,
+                cursosIds: (item.cursos_ids || []).map(Number),
+                promediar: Boolean(item.promediar)
+            }));
+
+            const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
+            const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
+
+            const cursosEnFusiones = new Set();
+            reglasFusion.forEach(r => r.cursosIds.forEach(cid => cursosEnFusiones.add(Number(cid))));
+
+            const fusionesDisponibles = [];
+            reglasFusion.forEach(regla => {
+                const tieneAlgunCurso = regla.cursosIds.some(cid => cursosCatalogo.has(String(cid)));
+                if (tieneAlgunCurso) {
+                    fusionesDisponibles.push({ tipo: 'FUSION', id: regla.id, raw: regla });
+                }
+            });
+
+            const cursosLibresDisponibles = [];
+            cursosCatalogo.forEach((nombreCurso, idCursoStr) => {
+                const idCursoNum = Number(idCursoStr);
+                if (!cursosEnFusiones.has(idCursoNum)) {
+                    cursosLibresDisponibles.push({
+                        tipo: 'CURSO',
+                        id: idCursoNum,
+                        raw: { id_curso: idCursoNum, nombre_curso: nombreCurso }
+                    });
+                }
+            });
+            cursosLibresDisponibles.sort((a, b) => a.raw.nombre_curso.localeCompare(b.raw.nombre_curso, 'es'));
+
+            const itemsPlanificados = [];
+            dbOrdenPDF.forEach(key => {
+                const [tipo, idStr] = String(key).split(':');
+                if (tipo === 'FUSION') {
+                    const idx = fusionesDisponibles.findIndex(f => String(f.id) === idStr);
+                    if (idx !== -1) {
+                        itemsPlanificados.push(fusionesDisponibles[idx]);
+                        fusionesDisponibles.splice(idx, 1);
+                    }
+                } else if (tipo === 'CURSO') {
+                    const idx = cursosLibresDisponibles.findIndex(c => String(c.id) === idStr);
+                    if (idx !== -1) {
+                        itemsPlanificados.push(cursosLibresDisponibles[idx]);
+                        cursosLibresDisponibles.splice(idx, 1);
+                    }
+                }
+            });
+
+            const ordenFinalAreas = itemsPlanificados.concat(fusionesDisponibles).concat(cursosLibresDisponibles);
+
+            // 5. Estructurar la definición de columnas por Área y Competencia
+            const estructuraAreas = [];
+
+            ordenFinalAreas.forEach(item => {
+                const llaveVisibilidad = `${item.tipo}:${item.id}`;
+                if (dbOcultosPDF.includes(llaveVisibilidad)) return;
+
+                if (item.tipo === 'FUSION') {
+                    const regla = item.raw;
+                    const cursosPresentes = regla.cursosIds.filter(cid => cursosCatalogo.has(String(cid)));
+                    if (cursosPresentes.length === 0) return;
+
+                    const columnas = [];
+
+                    if (regla.promediar) {
+                        const maxCompetencias = Math.max(
+                            ...cursosPresentes.map(cid => (compsPorCurso.get(String(cid)) || []).length),
+                            0
+                        );
+                        if (maxCompetencias === 0) return;
+
+                        const compsPrioridad1 = compsPorCurso.get(String(regla.cursosIds[0])) || [];
+
+                        for (let i = 0; i < maxCompetencias; i++) {
+                            let descripcion = '';
+                            if (compsPrioridad1[i]) {
+                                descripcion = compsPrioridad1[i].descripcion_competencia;
+                            } else {
+                                for (const cid of cursosPresentes) {
+                                    const listaC = compsPorCurso.get(String(cid)) || [];
+                                    if (listaC[i]) {
+                                        descripcion = listaC[i].descripcion_competencia;
+                                        break;
+                                    }
+                                }
+                                if (!descripcion) descripcion = `Competencia Consolidada N° ${i + 1}`;
+                            }
+
+                            columnas.push({
+                                modo: 'PROMEDIO',
+                                indiceComp: i,
+                                cursosIds: cursosPresentes,
+                                descripcion
+                            });
+                        }
+
+                        estructuraAreas.push({
+                            nombre: regla.nombre,
+                            etiquetaTipo: 'Promediado',
+                            columnas
+                        });
+                    } else {
+                        // Unificado manteniendo competencias separadas por curso
+                        cursosPresentes.forEach(cid => {
+                            const listaC = compsPorCurso.get(String(cid)) || [];
+                            const nomSubcurso = cursosCatalogo.get(String(cid)) || '';
+                            listaC.forEach(comp => {
+                                columnas.push({
+                                    modo: 'DIRECTO',
+                                    idCurso: cid,
+                                    idCompetencia: comp.id_competencia,
+                                    descripcion: `${comp.descripcion_competencia} (${nomSubcurso})`
+                                });
+                            });
+                        });
+
+                        if (columnas.length > 0) {
+                            estructuraAreas.push({
+                                nombre: regla.nombre,
+                                etiquetaTipo: 'Unificado',
+                                columnas
+                            });
+                        }
+                    }
+                } else if (item.tipo === 'CURSO') {
+                    const cid = item.raw.id_curso;
+                    const listaC = compsPorCurso.get(String(cid)) || [];
+                    if (listaC.length === 0) return;
+
+                    const columnas = listaC.map(comp => ({
+                        modo: 'DIRECTO',
+                        idCurso: cid,
+                        idCompetencia: comp.id_competencia,
+                        descripcion: comp.descripcion_competencia
+                    }));
+
+                    estructuraAreas.push({
+                        nombre: item.raw.nombre_curso,
+                        etiquetaTipo: '',
+                        columnas
+                    });
+                }
+            });
+
+            if (estructuraAreas.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay competencias configuradas para las áreas de esta selección.</td></tr>';
+                return;
+            }
+
+            // 6. Construir cabecera doble de la tabla (Fila 1: Áreas, Fila 2: C1, C2...)
+            const stickySecHeader = esTodasSecciones
+                ? `<th rowspan="2" style="position: sticky; left: 42px; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 8px; width: 55px; min-width: 55px; text-align: center; border-right: 1px solid #3b82f6; border-bottom: 2px solid #1e3a8a;">Sec.</th>`
+                : '';
+
+            const leftAlumnoSticky = esTodasSecciones ? '97px' : '42px';
+
+            let row1Areas = `
+                <tr>
+                    <th rowspan="2" style="position: sticky; left: 0; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 6px; width: 42px; min-width: 42px; text-align: center; border-right: 1px solid #3b82f6; border-bottom: 2px solid #1e3a8a;">N°</th>
+                    ${stickySecHeader}
+                    <th rowspan="2" style="position: sticky; left: ${leftAlumnoSticky}; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 12px; min-width: 240px; text-align: left; border-right: 2px solid #93c5fd; border-bottom: 2px solid #1e3a8a;">Apellidos y Nombres</th>
+            `;
+
+            let row2Comps = '<tr>';
+
+            estructuraAreas.forEach(area => {
+                const subBadge = area.etiquetaTipo
+                    ? `<div style="font-size: 0.62rem; font-weight: 600; color: #bfdbfe; text-transform: none; margin-top: 2px;">[${area.etiquetaTipo}]</div>`
+                    : '';
+
+                row1Areas += `
+                    <th colspan="${area.columnas.length}" style="background: #29438F; color: #ffffff; padding: 8px 6px; text-align: center; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; border-right: 2px solid #93c5fd; border-bottom: 1px solid #3b82f6; min-width: ${area.columnas.length * 42}px;">
+                        ${escaparHtmlDash(area.nombre)}
+                        ${subBadge}
+                    </th>
+                `;
+
+                area.columnas.forEach((col, cIdx) => {
+                    const esUltimaColArea = (cIdx === area.columnas.length - 1);
+                    const bordeDerecho = esUltimaColArea ? '2px solid #cbd5e1' : '1px solid #e2e8f0';
+                    row2Comps += `
+                        <th title="${escaparHtmlDash(col.descripcion)}" style="background: #f1f5f9; color: #1e293b; padding: 6px 4px; text-align: center; font-size: 0.72rem; font-weight: 700; width: 42px; min-width: 42px; border-right: ${bordeDerecho}; border-bottom: 2px solid #cbd5e1; cursor: help;">
+                            C${cIdx + 1}
+                        </th>
+                    `;
+                });
+            });
+
+            row1Areas += '</tr>';
+            row2Comps += '</tr>';
+            thead.innerHTML = row1Areas + row2Comps;
+
+            // 7. Construir filas de estudiantes calculando sus notas consolidadas
+            let filasHtml = '';
+            const filasExcel = [];
+
+            alumnos.forEach((alumno, idx) => {
+                const bgFila = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+                const celdaSec = esTodasSecciones
+                    ? `<td style="position: sticky; left: 42px; z-index: 2; background: ${bgFila}; padding: 7px 6px; text-align: center; font-weight: 700; color: #0284c7; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #f1f5f9;">"${escaparHtmlDash(alumno.nombre_sec)}"</td>`
+                    : '';
+                const notasFilaExcel = [];
+
+                filasHtml += `
+                    <tr style="background: ${bgFila};">
+                        <td style="position: sticky; left: 0; z-index: 2; background: ${bgFila}; padding: 7px 6px; text-align: center; font-weight: 700; color: #64748b; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #f1f5f9;">${idx + 1}</td>
+                        ${celdaSec}
+                        <td style="position: sticky; left: ${leftAlumnoSticky}; z-index: 2; background: ${bgFila}; padding: 7px 12px; font-weight: 600; color: #1e293b; white-space: nowrap; border-right: 2px solid #cbd5e1; border-bottom: 1px solid #f1f5f9;">${escaparHtmlDash(alumno.nombre_completo)}</td>
+                `;
+
+                estructuraAreas.forEach(area => {
+                    area.columnas.forEach((col, cIdx) => {
+                        const esUltimaColArea = (cIdx === area.columnas.length - 1);
+                        const bordeDerecho = esUltimaColArea ? '2px solid #cbd5e1' : '1px solid #f1f5f9';
+
+                        let celdaContenido = '<span class="sin-nota">─</span>';
+                        let notaParaExcel = '-';
+
+                        if (col.modo === 'PROMEDIO') {
+                            let sumaDecimales = 0;
+                            let contadorValidas = 0;
+
+                            col.cursosIds.forEach(cid => {
+                                const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${cid}`);
+                                if (!idAsig) return;
+
+                                const compEspecifica = (compsPorCurso.get(String(cid)) || [])[col.indiceComp];
+                                if (!compEspecifica) return;
+
+                                const escalaLetra = notasIndex.get(`${alumno.id_est}:${idAsig}:${compEspecifica.id_competencia}`);
+                                if (escalaLetra) {
+                                    const escalaObj = window.evalEscalasCalificacion.find(e => String(e.id_escala).toUpperCase() === escalaLetra);
+                                    if (escalaObj && escalaObj.valor_decimal !== undefined && escalaObj.valor_decimal !== null) {
+                                        sumaDecimales += Number(escalaObj.valor_decimal);
+                                        contadorValidas++;
+                                    }
+                                }
+                            });
+
+                            if (contadorValidas > 0) {
+                                const promedioFinal = sumaDecimales / contadorValidas;
+                                const letraFinal = calcularEscalaPorPromedioDecimal(promedioFinal);
+                                notaParaExcel = letraFinal;
+                                celdaContenido = `<span class="badge-nota-view nota-${letraFinal.toLowerCase()}" title="Promedio decimal: ${promedioFinal.toFixed(2)}">${letraFinal}</span>`;
+                            }
+                        } else {
+                            // Modo DIRECTO (Curso independiente o área unificada sin promediar)
+                            const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${col.idCurso}`);
+                            if (idAsig) {
+                                const escalaLetra = notasIndex.get(`${alumno.id_est}:${idAsig}:${col.idCompetencia}`);
+                                if (escalaLetra) {
+                                    notaParaExcel = escalaLetra;
+                                    celdaContenido = `<span class="badge-nota-view nota-${escalaLetra.toLowerCase()}">${escalaLetra}</span>`;
+                                }
+                            }
+                        }
+
+                        notasFilaExcel.push(notaParaExcel);
+
+                        filasHtml += `
+                            <td style="padding: 6px 4px; text-align: center; vertical-align: middle; border-right: ${bordeDerecho}; border-bottom: 1px solid #f1f5f9;">
+                                ${celdaContenido}
+                            </td>
+                        `;
+                    });
+                });
+
+                filasHtml += '</tr>';
+
+                filasExcel.push({
+                    numero: idx + 1,
+                    seccion: alumno.nombre_sec,
+                    dni: alumno.dni,
+                    nombre_completo: alumno.nombre_completo,
+                    notas: notasFilaExcel
+                });
+            });
+
+            tbody.innerHTML = filasHtml;
+
+            // 8. Barra de resumen superior y glosario de competencias por Área
+            const textoAnio = selAnio.options[selAnio.selectedIndex]?.text || '';
+            const textoPeriodo = selPeriodo.options[selPeriodo.selectedIndex]?.text || '';
+            const textoSeccion = selSeccion.options[selSeccion.selectedIndex]?.text || '';
+            const totalColumnasComp = estructuraAreas.reduce((acc, a) => acc + a.columnas.length, 0);
+
+            elResumen.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 14px; font-size: 0.82rem; color: #1e3a8a;">
+                    <div>
+                        <strong>${escaparHtmlDash(textoAnio)}</strong> · <strong>${escaparHtmlDash(textoPeriodo)}</strong> · ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)} — <strong>${escaparHtmlDash(textoSeccion)}</strong>
+                    </div>
+                    <div style="display: flex; gap: 12px; font-weight: 700;">
+                        <span>Estudiantes: ${alumnos.length}</span>
+                        <span>Áreas: ${estructuraAreas.length}</span>
+                        <span>Competencias: ${totalColumnasComp}</span>
+                    </div>
+                </div>
+            `;
+
+            elLeyenda.innerHTML = `
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px;">
+                    <div style="font-size: 0.78rem; font-weight: 700; color: #29438F; text-transform: uppercase; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
+                        <span class="material-symbols-outlined" style="font-size: 18px;">info</span>
+                        Leyenda de Competencias por Área
+                    </div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; font-size: 0.78rem; color: #475569;">
+                        ${estructuraAreas.map(area => `
+                            <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px;">
+                                <div style="font-weight: 700; color: #0f172a; margin-bottom: 4px;">
+                                    ${escaparHtmlDash(area.nombre)}
+                                    ${area.etiquetaTipo ? `<span style="font-size: 0.7rem; color: #0284c7;">(${area.etiquetaTipo})</span>` : ''}
+                                </div>
+                                ${area.columnas.map((col, idx) => `
+                                    <div style="line-height: 1.35; margin-bottom: 2px;">
+                                        <strong style="color: #29438F;">C${idx + 1}:</strong> ${escaparHtmlDash(col.descripcion)}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+
+            // 9. Guardar versión limpia para impresión A4 Horizontal
+            window.consProgresoState.ultimoHtmlPrint = `
+                <html>
+                <head>
+                    <meta charset="UTF-8">
+                    <title>Consolidado - ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)}</title>
+                    <style>
+                        @page { size: A4 landscape; margin: 1cm; }
+                        body { font-family: sans-serif; color: #1e293b; margin: 0; font-size: 7.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                        h2 { margin: 0 0 4px 0; font-size: 11pt; color: #29438F; text-align: center; text-transform: uppercase; }
+                        .sub { text-align: center; font-size: 8.5pt; color: #475569; font-weight: bold; margin-bottom: 10px; }
+                        table { width: 100%; border-collapse: collapse; }
+                        th, td { border: 1px solid #cbd5e1; padding: 3px 4px; text-align: center; }
+                        .nombre { text-align: left; white-space: nowrap; font-weight: 600; }
+                        .nota-ad { background: #dcfce7; color: #15803d; font-weight: bold; padding: 1px 4px; border-radius: 3px; }
+                        .nota-a  { background: #dbeafe; color: #1d4ed8; font-weight: bold; padding: 1px 4px; border-radius: 3px; }
+                        .nota-b  { background: #fef3c7; color: #b45309; font-weight: bold; padding: 1px 4px; border-radius: 3px; }
+                        .nota-c  { background: #fee2e2; color: #b91c1c; font-weight: bold; padding: 1px 4px; border-radius: 3px; }
+                    </style>
+                </head>
+                <body>
+                    <h2>Sábana Consolidada de Calificativos por Áreas</h2>
+                    <div class="sub">${escaparHtmlDash(textoAnio)} | ${escaparHtmlDash(textoPeriodo)} | ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)} — ${escaparHtmlDash(textoSeccion)}</div>
+                    <table>
+                        <thead>${thead.innerHTML.replace(/position:\s*sticky;?/g, '')}</thead>
+                        <tbody>${tbody.innerHTML.replace(/position:\s*sticky;?/g, '')}</tbody>
+                    </table>
+                    <div style="margin-top: 12px;">${elLeyenda.innerHTML}</div>
+                </body>
+                </html>
+            `;
+
+            window.consProgresoState.ultimoDatosExcel = {
+            anio: textoAnio,
+            periodo: textoPeriodo,
+            nivel,
+            grado,
+            seccion: textoSeccion,
+            esTodasSecciones,
+            estructuraAreas,
+            filas: filasExcel
+        };
+
+        if (btnPrint) btnPrint.style.display = 'inline-flex';
+        if (btnExcel) btnExcel.style.display = 'inline-flex';
+
+        } catch (err) {
+            console.error("Error generando tabla consolidada:", err);
+            tbody.innerHTML = `<tr><td style="padding: 24px; text-align: center; color: #dc2626; font-weight: 600;">Error al generar el consolidado: ${escaparHtmlDash(err.message)}</td></tr>`;
+        }
+    }
+
+    function imprimirConsolidadoPDF() {
+        if (!window.consProgresoState.ultimoHtmlPrint) {
+            return alert("Primero genere la tabla consolidada.");
+        }
+        const v = window.open('', '_blank');
+        v.document.write(window.consProgresoState.ultimoHtmlPrint);
+        v.document.close();
+        v.onload = () => v.print();
+    }
+
+    async function exportarConsolidadoExcel() {
+    const datos = window.consProgresoState.ultimoDatosExcel;
+    if (!datos || !datos.filas || datos.filas.length === 0) {
+        return alert("Primero genere la tabla consolidada.");
+    }
+
+    // Respaldo dinámico por si SheetJS aún no está cargado en el HTML
+    if (typeof XLSX === 'undefined') {
+        await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('No se pudo cargar la librería de Excel.'));
+            document.head.appendChild(script);
+        });
+    }
+
+    const { anio, periodo, nivel, grado, seccion, esTodasSecciones, estructuraAreas, filas } = datos;
+
+    // --- HOJA 1: SÁBANA CONSOLIDADA ---
+    const aoa = [];
+    const merges = [];
+
+    // Fila 0 y 1: Título y subtítulo
+    aoa.push(['SÁBANA CONSOLIDADA DE CALIFICATIVOS POR ÁREAS']);
+    aoa.push([`${anio} | ${periodo} | ${nivel} ${grado} — ${seccion}`]);
+    aoa.push([]); // Fila 2 vacía
+
+    // Filas 3 y 4: Cabecera doble (Áreas combinadas + C1, C2...)
+    const filaAreas = ['N°'];
+    const filaComps = [''];
+    if (esTodasSecciones) {
+        filaAreas.push('Sección');
+        filaComps.push('');
+    }
+    filaAreas.push('DNI', 'Apellidos y Nombres');
+    filaComps.push('', '');
+
+    const colsFijas = esTodasSecciones ? 4 : 3;
+    for (let c = 0; c < colsFijas; c++) {
+        merges.push({ s: { r: 3, c }, e: { r: 4, c } }); // rowspan="2"
+    }
+
+    let colActual = colsFijas;
+    estructuraAreas.forEach(area => {
+        const cantCols = area.columnas.length;
+        const tituloArea = area.etiquetaTipo ? `${area.nombre} [${area.etiquetaTipo}]` : area.nombre;
+
+        filaAreas.push(tituloArea);
+        for (let k = 1; k < cantCols; k++) filaAreas.push('');
+
+        if (cantCols > 1) {
+            merges.push({
+                s: { r: 3, c: colActual },
+                e: { r: 3, c: colActual + cantCols - 1 }
+            });
+        }
+
+        area.columnas.forEach((_, idx) => {
+            filaComps.push(`C${idx + 1}`);
+        });
+
+        colActual += cantCols;
+    });
+
+    merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(colActual - 1, 3) } });
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: Math.max(colActual - 1, 3) } });
+
+    aoa.push(filaAreas);
+    aoa.push(filaComps);
+
+    // Filas de estudiantes
+    filas.forEach(f => {
+        const row = [f.numero];
+        if (esTodasSecciones) row.push(f.seccion);
+        row.push(f.dni, f.nombre_completo, ...f.notas);
+        aoa.push(row);
+    });
+
+    const wsConsolidado = XLSX.utils.aoa_to_sheet(aoa);
+    wsConsolidado['!merges'] = merges;
+
+    // Anchos de columna automáticos
+    const anchosCols = [{ wch: 5 }];
+    if (esTodasSecciones) anchosCols.push({ wch: 10 });
+    anchosCols.push({ wch: 12 }, { wch: 38 });
+    for (let i = colsFijas; i < colActual; i++) {
+        anchosCols.push({ wch: 7 });
+    }
+    wsConsolidado['!cols'] = anchosCols;
+
+    // --- HOJA 2: LEYENDA DE COMPETENCIAS ---
+    const aoaLeyenda = [['Área', 'Tipo', 'Código', 'Descripción de la Competencia']];
+    estructuraAreas.forEach(area => {
+        area.columnas.forEach((col, idx) => {
+            aoaLeyenda.push([
+                area.nombre,
+                area.etiquetaTipo || 'Regular',
+                `C${idx + 1}`,
+                col.descripcion
+            ]);
+        });
+    });
+
+    const wsLeyenda = XLSX.utils.aoa_to_sheet(aoaLeyenda);
+    wsLeyenda['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 85 }];
+
+    // Construir y descargar libro .xlsx
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsConsolidado, 'Consolidado');
+    XLSX.utils.book_append_sheet(wb, wsLeyenda, 'Leyenda Competencias');
+
+    const slugArchivo = `Consolidado_${nivel}_${grado}_${seccion}`
+        .replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+/g, '_')
+        .replace(/_+/g, '_');
+
+    XLSX.writeFile(wb, `${slugArchivo}.xlsx`);
+}
+
+//===========================================================================================
+// =================================================================
+    // SUB-PESTAÑA: ORDEN DE MÉRITO (IV BIMESTRE - NORMATIVA MINEDU)
+    // =================================================================
+    window.meritoProgresoState = {
+        seccionesAnio: [],
+        periodoIV: null,
+        ultimoHtmlPrint: '',
+        ultimoDatosExcel: null
+    };
+
+    const ESCALA_MINEDU_NUM = {
+        AD: 4,
+        A: 3,
+        B: 2.5,
+        C: 1
+    };
+
+    function convertirPromedioNumericoALetraMinedu(valor) {
+        if (valor === null || valor === undefined || isNaN(valor)) return null;
+        if (valor >= 3.5) return 'AD';
+        if (valor >= 2.75) return 'A';
+        if (valor >= 1.75) return 'B';
+        return 'C';
+    }
+
+    function truncarAlMilesimo(valor) {
+        if (valor === null || valor === undefined || isNaN(valor)) return 0;
+        return Math.floor((Number(valor) + 1e-9) * 1000) / 1000;
+    }
+
+    function cambiarSubTabConsolidado(subTab) {
+        const btnSabana = document.getElementById('btn-subtab-cons-sabana');
+        const btnMerito = document.getElementById('btn-subtab-cons-merito');
+        const panelSabana = document.getElementById('subpanel-cons-sabana');
+        const panelMerito = document.getElementById('subpanel-cons-merito');
+
+        if (subTab === 'merito') {
+            if (btnSabana) { btnSabana.style.background = '#f1f5f9'; btnSabana.style.color = '#475569'; }
+            if (btnMerito) { btnMerito.style.background = '#29438F'; btnMerito.style.color = '#ffffff'; }
+            if (panelSabana) panelSabana.style.display = 'none';
+            if (panelMerito) panelMerito.style.display = 'block';
+            inicializarSubTabOrdenMerito();
+        } else {
+            if (btnSabana) { btnSabana.style.background = '#29438F'; btnSabana.style.color = '#ffffff'; }
+            if (btnMerito) { btnMerito.style.background = '#f1f5f9'; btnMerito.style.color = '#475569'; }
+            if (panelSabana) panelSabana.style.display = 'block';
+            if (panelMerito) panelMerito.style.display = 'none';
+        }
+    }
+
+    function limpiarTablaOrdenMerito() {
+        const cont = document.getElementById('merito-cons-tabla-contenedor');
+        const empty = document.getElementById('merito-cons-empty-state');
+        const btnPrint = document.getElementById('btn-imprimir-merito');
+        const btnExcel = document.getElementById('btn-exportar-merito-excel');
+        if (cont) cont.style.display = 'none';
+        if (empty) empty.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        if (btnExcel) btnExcel.style.display = 'none';
+        window.meritoProgresoState.ultimoDatosExcel = null;
+    }
+
+    async function inicializarSubTabOrdenMerito() {
+        const selAnio = document.getElementById('merito-cons-anio');
+        if (!selAnio) return;
+
+        selAnio.innerHTML = '<option value="">Cargando años...</option>';
+        limpiarTablaOrdenMerito();
+
+        try {
+            const { data: anios, error } = await supabaseClient
+                .from('anio_academico')
+                .select('*')
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+
+            if (!anios || anios.length === 0) {
+                selAnio.innerHTML = '<option value="">Sin años registrados</option>';
+                return;
+            }
+
+            const anioActivo = anios.find(a => String(a.estado || '').trim().toUpperCase() === 'ACTIVO');
+
+            selAnio.innerHTML = '<option value="">Seleccione Año...</option>' +
+                anios.map(a => {
+                    const etiqueta = a.nombre || a.nombre_anio || `Año ${a.id_anio}`;
+                    const esActivo = anioActivo && String(a.id_anio) === String(anioActivo.id_anio);
+                    return `<option value="${a.id_anio}" ${esActivo ? 'selected' : ''}>${escaparHtmlDash(etiqueta)}${esActivo ? ' (Activo)' : ''}</option>`;
+                }).join('');
+
+            if (anioActivo) {
+                selAnio.value = String(anioActivo.id_anio);
+                await onCambiarAnioOrdenMerito();
+            }
+        } catch (err) {
+            console.error("Error inicializando Orden de Mérito:", err);
+            selAnio.innerHTML = '<option value="">Error al cargar años</option>';
+        }
+    }
+
+    async function onCambiarAnioOrdenMerito() {
+        const idAnio = document.getElementById('merito-cons-anio')?.value;
+        const selNivel = document.getElementById('merito-cons-nivel');
+        const selGrado = document.getElementById('merito-cons-grado');
+        const selSeccion = document.getElementById('merito-cons-seccion');
+        const badgePeriodo = document.getElementById('merito-cons-periodo-badge');
+
+        limpiarTablaOrdenMerito();
+        window.meritoProgresoState.periodoIV = null;
+
+        selNivel.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selNivel.disabled = true;
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!idAnio) return;
+
+        try {
+            const [resPeriodos, resSecciones] = await Promise.all([
+                supabaseClient
+                    .from('periodos_evaluacion')
+                    .select('id_periodo, nombre_periodo, fecha_inicio')
+                    .eq('id_anio', idAnio)
+                    .order('fecha_inicio', { ascending: true }),
+                supabaseClient
+                    .from('secciones')
+                    .select('id_sec, nivel, grado, nombre_sec')
+                    .eq('id_anio', idAnio)
+            ]);
+
+            if (resPeriodos.error) throw resPeriodos.error;
+            if (resSecciones.error) throw resSecciones.error;
+
+            const periodos = resPeriodos.data || [];
+            window.meritoProgresoState.seccionesAnio = resSecciones.data || [];
+
+            // Identificar automáticamente el IV Bimestre (cierre del periodo lectivo)
+            let periodoIV = periodos.find(p => /(\biv\b|\b4\b|cuarto)/i.test(String(p.nombre_periodo || '')));
+            if (!periodoIV && periodos.length > 0) {
+                periodoIV = periodos[periodos.length - 1];
+            }
+            window.meritoProgresoState.periodoIV = periodoIV || null;
+
+            if (badgePeriodo) {
+                badgePeriodo.textContent = periodoIV
+                    ? `Periodo evaluado: ${periodoIV.nombre_periodo}`
+                    : 'Periodo: Sin IV Bimestre configurado';
+            }
+
+            const nivelesUnicos = [...new Set(window.meritoProgresoState.seccionesAnio.map(s => s.nivel).filter(Boolean))]
+                .sort((a, b) => a.localeCompare(b, 'es'));
+
+            selNivel.innerHTML = '<option value="">Seleccione Nivel...</option>' +
+                nivelesUnicos.map(n => `<option value="${escaparHtmlDash(n)}">${escaparHtmlDash(n)}</option>`).join('');
+            selNivel.disabled = false;
+        } catch (err) {
+            console.error("Error cargando datos del año en Orden de Mérito:", err);
+        }
+    }
+
+    function onCambiarNivelOrdenMerito() {
+        const nivel = document.getElementById('merito-cons-nivel')?.value;
+        const selGrado = document.getElementById('merito-cons-grado');
+        const selSeccion = document.getElementById('merito-cons-seccion');
+
+        limpiarTablaOrdenMerito();
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!nivel) return;
+
+        const gradosUnicos = [...new Set(
+            window.meritoProgresoState.seccionesAnio
+                .filter(s => s.nivel === nivel)
+                .map(s => s.grado)
+                .filter(Boolean)
+        )].sort((a, b) => String(a).localeCompare(String(b), 'es', { numeric: true }));
+
+        selGrado.innerHTML = '<option value="">Seleccione Grado...</option>' +
+            gradosUnicos.map(g => `<option value="${escaparHtmlDash(g)}">${escaparHtmlDash(g)}</option>`).join('');
+        selGrado.disabled = false;
+    }
+
+    function onCambiarGradoOrdenMerito() {
+        const nivel = document.getElementById('merito-cons-nivel')?.value;
+        const grado = document.getElementById('merito-cons-grado')?.value;
+        const selSeccion = document.getElementById('merito-cons-seccion');
+
+        limpiarTablaOrdenMerito();
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.disabled = true;
+
+        if (!nivel || !grado) return;
+
+        const seccionesFiltradas = window.meritoProgresoState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado)
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesFiltradas.length === 0) {
+            selSeccion.innerHTML = '<option value="">Sin secciones</option>';
+            return;
+        }
+
+        // Por defecto "TODAS" porque MINEDU calcula el orden de mérito por grado completo
+        selSeccion.innerHTML = `
+            <option value="TODAS" selected>Todas las secciones — Grado completo (${seccionesFiltradas.length})</option>
+            ${seccionesFiltradas.map(s => `<option value="${s.id_sec}">Solo Sección "${escaparHtmlDash(s.nombre_sec)}"</option>`).join('')}
+        `;
+        selSeccion.disabled = false;
+    }
+
+    async function generarOrdenMeritoConsolidado() {
+        const selAnio = document.getElementById('merito-cons-anio');
+        const selNivel = document.getElementById('merito-cons-nivel');
+        const selGrado = document.getElementById('merito-cons-grado');
+        const selSeccion = document.getElementById('merito-cons-seccion');
+
+        const idAnio = selAnio?.value;
+        const nivel = selNivel?.value;
+        const grado = selGrado?.value;
+        const filtroSeccion = selSeccion?.value || 'TODAS';
+        const periodoIV = window.meritoProgresoState.periodoIV;
+
+        if (!idAnio || !nivel || !grado) {
+            return alert("Por favor, seleccione Año Académico, Nivel y Grado.");
+        }
+        if (!periodoIV || !periodoIV.id_periodo) {
+            return alert("No se encontró el IV Bimestre registrado para el año académico seleccionado.");
+        }
+
+        // Siempre obtenemos TODAS las secciones del grado para calcular el puesto oficial del grado
+        const seccionesGrado = window.meritoProgresoState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado)
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesGrado.length === 0) {
+            return alert("No se encontraron secciones para el grado seleccionado.");
+        }
+
+        const idsSeccionesGrado = seccionesGrado.map(s => s.id_sec);
+        const mapaNombreSec = new Map(seccionesGrado.map(s => [String(s.id_sec), s.nombre_sec || '']));
+
+        const contTabla = document.getElementById('merito-cons-tabla-contenedor');
+        const emptyState = document.getElementById('merito-cons-empty-state');
+        const thead = document.getElementById('thead-progreso-merito');
+        const tbody = document.getElementById('tbody-progreso-merito');
+        const elResumen = document.getElementById('merito-cons-resumen-bar');
+        const btnPrint = document.getElementById('btn-imprimir-merito');
+        const btnExcel = document.getElementById('btn-exportar-merito-excel');
+
+        emptyState.style.display = 'none';
+        contTabla.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        if (btnExcel) btnExcel.style.display = 'none';
+        elResumen.innerHTML = '';
+        thead.innerHTML = '';
+        tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #475569; font-weight: 600;">Calculando orden de mérito del IV Bimestre según normativa MINEDU...</td></tr>';
+
+        try {
+            const [resFusiones, resOrdenPDF, matriculas, asignaciones] = await Promise.all([
+                supabaseClient
+                    .from('config_fusiones')
+                    .select('*')
+                    .eq('id_anio', idAnio)
+                    .order('id_fusion', { ascending: true }),
+                supabaseClient
+                    .from('config_orden_pdf')
+                    .select('orden_elementos, elementos_ocultos')
+                    .eq('id_anio', idAnio)
+                    .maybeSingle(),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('matriculas')
+                        .select('id_est, id_sec, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)')
+                        .in('id_sec', idsSeccionesGrado)
+                        .eq('estado', 'ACTIVO')
+                        .order('id_est', { ascending: true })
+                ),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('cursos_asignados')
+                        .select('id_asignacion, id_curso, id_sec, cursos(id_curso, nombre_curso)')
+                        .in('id_sec', idsSeccionesGrado)
+                        .eq('id_anio', idAnio)
+                        .order('id_asignacion', { ascending: true })
+                )
+            ]);
+
+            if (resFusiones.error) throw resFusiones.error;
+            if (resOrdenPDF.error) throw resOrdenPDF.error;
+
+            const alumnosGrado = (matriculas || []).map(m => {
+                const est = m.estudiantes || {};
+                const idEst = m.id_est || est.id_est;
+                return {
+                    id_est: String(idEst),
+                    id_sec: String(m.id_sec),
+                    nombre_sec: mapaNombreSec.get(String(m.id_sec)) || '',
+                    dni: est.dni || '',
+                    nombre_completo: `${est.apellido_paterno || ''} ${est.apellido_materno || ''}, ${est.nombres || ''}`.toUpperCase().trim()
+                };
+            });
+
+            if (alumnosGrado.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay estudiantes con matrícula ACTIVA en este grado.</td></tr>';
+                return;
+            }
+
+            const idsCursosUnicos = [...new Set(asignaciones.map(a => a.id_curso).filter(Boolean))];
+            const idsAsignaciones = asignaciones.map(a => a.id_asignacion);
+            const idsEstudiantes = alumnosGrado.map(a => a.id_est);
+
+            const [competencias, calificaciones] = await Promise.all([
+                idsCursosUnicos.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('competencias')
+                            .select('id_competencia, id_curso, descripcion_competencia')
+                            .in('id_curso', idsCursosUnicos)
+                            .order('id_competencia', { ascending: true })
+                    )
+                    : Promise.resolve([]),
+                idsAsignaciones.length > 0 && idsEstudiantes.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('calificaciones')
+                            .select('id_est, id_asignacion, id_competencia, id_escala')
+                            .eq('id_periodo', periodoIV.id_periodo)
+                            .in('id_asignacion', idsAsignaciones)
+                            .in('id_est', idsEstudiantes)
+                            .order('id_nota', { ascending: true })
+                    )
+                    : Promise.resolve([])
+            ]);
+
+            // Índices en memoria
+            const asigPorSecYCurso = new Map();
+            const cursosCatalogo = new Map();
+            asignaciones.forEach(a => {
+                asigPorSecYCurso.set(`${a.id_sec}:${a.id_curso}`, String(a.id_asignacion));
+                if (!cursosCatalogo.has(String(a.id_curso))) {
+                    cursosCatalogo.set(String(a.id_curso), a.cursos?.nombre_curso || `Curso #${a.id_curso}`);
+                }
+            });
+
+            const compsPorCurso = new Map();
+            competencias.forEach(c => {
+                const k = String(c.id_curso);
+                if (!compsPorCurso.has(k)) compsPorCurso.set(k, []);
+                compsPorCurso.get(k).push(c);
+            });
+
+            const notasIndex = new Map();
+            calificaciones.forEach(n => {
+                if (n.id_escala && String(n.id_escala).trim() !== '') {
+                    notasIndex.set(`${n.id_est}:${n.id_asignacion}:${n.id_competencia}`, String(n.id_escala).trim().toUpperCase());
+                }
+            });
+
+            // Aplicar reglas de fusión y orden del año
+            const reglasFusion = (resFusiones.data || []).map(item => ({
+                id: item.id_fusion,
+                nombre: item.nombre_fusion,
+                cursosIds: (item.cursos_ids || []).map(Number),
+                promediar: Boolean(item.promediar)
+            }));
+
+            const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
+            const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
+
+            const cursosEnFusiones = new Set();
+            reglasFusion.forEach(r => r.cursosIds.forEach(cid => cursosEnFusiones.add(Number(cid))));
+
+            const fusionesDisponibles = [];
+            reglasFusion.forEach(regla => {
+                if (regla.cursosIds.some(cid => cursosCatalogo.has(String(cid)))) {
+                    fusionesDisponibles.push({ tipo: 'FUSION', id: regla.id, raw: regla });
+                }
+            });
+
+            const cursosLibresDisponibles = [];
+            cursosCatalogo.forEach((nombreCurso, idCursoStr) => {
+                const idCursoNum = Number(idCursoStr);
+                if (!cursosEnFusiones.has(idCursoNum)) {
+                    cursosLibresDisponibles.push({
+                        tipo: 'CURSO',
+                        id: idCursoNum,
+                        raw: { id_curso: idCursoNum, nombre_curso: nombreCurso }
+                    });
+                }
+            });
+            cursosLibresDisponibles.sort((a, b) => a.raw.nombre_curso.localeCompare(b.raw.nombre_curso, 'es'));
+
+            const itemsPlanificados = [];
+            dbOrdenPDF.forEach(key => {
+                const [tipo, idStr] = String(key).split(':');
+                if (tipo === 'FUSION') {
+                    const idx = fusionesDisponibles.findIndex(f => String(f.id) === idStr);
+                    if (idx !== -1) { itemsPlanificados.push(fusionesDisponibles[idx]); fusionesDisponibles.splice(idx, 1); }
+                } else if (tipo === 'CURSO') {
+                    const idx = cursosLibresDisponibles.findIndex(c => String(c.id) === idStr);
+                    if (idx !== -1) { itemsPlanificados.push(cursosLibresDisponibles[idx]); cursosLibresDisponibles.splice(idx, 1); }
+                }
+            });
+
+            const ordenFinalAreas = itemsPlanificados.concat(fusionesDisponibles).concat(cursosLibresDisponibles);
+
+            // Estructurar Áreas Evaluables (según fusión + desdoblamiento de competencias transversales)
+            const areasMerito = [];
+
+            ordenFinalAreas.forEach(item => {
+                if (dbOcultosPDF.includes(`${item.tipo}:${item.id}`)) return;
+
+                if (item.tipo === 'FUSION') {
+                    const regla = item.raw;
+                    const cursosPresentes = regla.cursosIds.filter(cid => cursosCatalogo.has(String(cid)));
+                    if (cursosPresentes.length === 0) return;
+
+                    const nombresCursos = cursosPresentes.map(cid => cursosCatalogo.get(String(cid)) || '');
+                    const esReligion = /religi[oó]n|educaci[oó]n\s+religiosa/i.test(regla.nombre) ||
+                        nombresCursos.some(nc => /religi[oó]n|educaci[oó]n\s+religiosa/i.test(nc));
+
+                    const columnas = [];
+                    if (regla.promediar) {
+                        const maxComps = Math.max(...cursosPresentes.map(cid => (compsPorCurso.get(String(cid)) || []).length), 0);
+                        if (maxComps === 0) return;
+                        for (let i = 0; i < maxComps; i++) {
+                            columnas.push({ modo: 'PROMEDIO', indiceComp: i, cursosIds: cursosPresentes });
+                        }
+                    } else {
+                        cursosPresentes.forEach(cid => {
+                            const listaC = compsPorCurso.get(String(cid)) || [];
+                            listaC.forEach(comp => {
+                                columnas.push({ modo: 'DIRECTO', idCurso: cid, idCompetencia: comp.id_competencia });
+                            });
+                        });
+                    }
+
+                    if (columnas.length > 0) {
+                        areasMerito.push({
+                            nombre: regla.nombre,
+                            esReligion,
+                            esTransversal: false,
+                            columnas
+                        });
+                    }
+                } else if (item.tipo === 'CURSO') {
+                    const cid = item.raw.id_curso;
+                    const nombreCurso = item.raw.nombre_curso;
+                    const listaC = compsPorCurso.get(String(cid)) || [];
+                    if (listaC.length === 0) return;
+
+                    const esReligion = /religi[oó]n|educaci[oó]n\s+religiosa/i.test(nombreCurso);
+                    const esTransversal = /transversal/i.test(nombreCurso);
+
+                    // Normativa MINEDU: En orden de mérito por grado, cada competencia transversal se computa como área independiente
+                    if (esTransversal && listaC.length > 1) {
+                        listaC.forEach((comp, idxC) => {
+                            const etiquetaCorto = comp.descripcion_competencia
+                                ? comp.descripcion_competencia.slice(0, 32) + (comp.descripcion_competencia.length > 32 ? '…' : '')
+                                : `Comp. Transversal ${idxC + 1}`;
+                            areasMerito.push({
+                                nombre: etiquetaCorto,
+                                nombreCompleto: `${nombreCurso}: ${comp.descripcion_competencia}`,
+                                esReligion: false,
+                                esTransversal: true,
+                                columnas: [{ modo: 'DIRECTO', idCurso: cid, idCompetencia: comp.id_competencia }]
+                            });
+                        });
+                    } else {
+                        areasMerito.push({
+                            nombre: nombreCurso,
+                            esReligion,
+                            esTransversal,
+                            columnas: listaC.map(comp => ({ modo: 'DIRECTO', idCurso: cid, idCompetencia: comp.id_competencia }))
+                        });
+                    }
+                }
+            });
+
+            if (areasMerito.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay áreas ni competencias configuradas para este grado.</td></tr>';
+                return;
+            }
+
+            // Calcular puntajes MINEDU por estudiante
+            const resultadosGrado = alumnosGrado.map(alumno => {
+                let sumaPuntajesAreas = 0;
+                let totalAreasEvaluadas = 0;
+                const detalleAreas = [];
+
+                areasMerito.forEach(area => {
+                    let sumaValoresComp = 0;
+                    let cantCompsEvaluadas = 0;
+                    const letrasDetalle = [];
+
+                    area.columnas.forEach(col => {
+                        if (col.modo === 'PROMEDIO') {
+                            let sumaSub = 0;
+                            let contSub = 0;
+                            col.cursosIds.forEach(cid => {
+                                const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${cid}`);
+                                if (!idAsig) return;
+                                const compEsp = (compsPorCurso.get(String(cid)) || [])[col.indiceComp];
+                                if (!compEsp) return;
+                                const letra = notasIndex.get(`${alumno.id_est}:${idAsig}:${compEsp.id_competencia}`);
+                                if (letra && ESCALA_MINEDU_NUM[letra] !== undefined) {
+                                    sumaSub += ESCALA_MINEDU_NUM[letra];
+                                    contSub++;
+                                }
+                            });
+                            if (contSub > 0) {
+                                const letraConsolidada = convertirPromedioNumericoALetraMinedu(sumaSub / contSub);
+                                const valMinedu = ESCALA_MINEDU_NUM[letraConsolidada];
+                                sumaValoresComp += valMinedu;
+                                cantCompsEvaluadas++;
+                                letrasDetalle.push(letraConsolidada);
+                            }
+                        } else {
+                            const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${col.idCurso}`);
+                            if (idAsig) {
+                                const letra = notasIndex.get(`${alumno.id_est}:${idAsig}:${col.idCompetencia}`);
+                                if (letra && ESCALA_MINEDU_NUM[letra] !== undefined) {
+                                    sumaValoresComp += ESCALA_MINEDU_NUM[letra];
+                                    cantCompsEvaluadas++;
+                                    letrasDetalle.push(letra);
+                                }
+                            }
+                        }
+                    });
+
+                    // Si no tiene calificativos en Educación Religiosa -> EXONERADO (no entra en suma ni divisor)
+                    if (cantCompsEvaluadas === 0) {
+                        detalleAreas.push({
+                            estado: area.esReligion ? 'EXONERADO' : 'SIN_NOTA',
+                            puntaje: null,
+                            letras: []
+                        });
+                    } else {
+                        // Fórmula oficial MINEDU: (Σ Valores de competencias / (N° competencias × 4)) × 10
+                        const puntajeArea = (sumaValoresComp / (cantCompsEvaluadas * 4)) * 10;
+                        sumaPuntajesAreas += puntajeArea;
+                        totalAreasEvaluadas++;
+                        detalleAreas.push({
+                            estado: 'EVALUADO',
+                            puntaje: puntajeArea,
+                            letras: letrasDetalle
+                        });
+                    }
+                });
+
+                const tieneNotas = totalAreasEvaluadas > 0;
+                const promedioBruto = tieneNotas ? (sumaPuntajesAreas / totalAreasEvaluadas) : null;
+                const puntajeGrado = tieneNotas ? truncarAlMilesimo(promedioBruto) : null;
+
+                return {
+                    ...alumno,
+                    puntajeGrado,
+                    totalAreasEvaluadas,
+                    detalleAreas
+                };
+            });
+
+            // Ordenar por puntaje de grado (mayor a menor) y desempate alfabético por apellidos
+            resultadosGrado.sort((a, b) => {
+                if (a.puntajeGrado === null && b.puntajeGrado === null) {
+                    return a.nombre_completo.localeCompare(b.nombre_completo, 'es');
+                }
+                if (a.puntajeGrado === null) return 1;
+                if (b.puntajeGrado === null) return -1;
+
+                const diff = Math.round(b.puntajeGrado * 1000) - Math.round(a.puntajeGrado * 1000);
+                if (diff !== 0) return diff;
+
+                return a.nombre_completo.localeCompare(b.nombre_completo, 'es');
+            });
+
+            // Asignar puestos correlativos en el grado y categoría de mérito
+            const totalConNotas = resultadosGrado.filter(r => r.puntajeGrado !== null).length;
+            const corteDecimo = Math.ceil(totalConNotas * 0.10);
+            const corteQuinto = Math.ceil(totalConNotas * 0.20);
+            const corteTercio = Math.ceil(totalConNotas / 3);
+
+            resultadosGrado.forEach((r, index) => {
+                if (r.puntajeGrado === null) {
+                    r.puestoGrado = null;
+                    r.categoriaMerito = 'Sin notas IV Bim.';
+                } else {
+                    const puesto = index + 1;
+                    r.puestoGrado = puesto;
+                    if (puesto === 1) r.categoriaMerito = '1° Puesto';
+                    else if (puesto === 2) r.categoriaMerito = '2° Puesto';
+                    else if (puesto === 3) r.categoriaMerito = '3° Puesto';
+                    else if (puesto <= corteDecimo) r.categoriaMerito = 'Décimo Superior';
+                    else if (puesto <= corteQuinto) r.categoriaMerito = 'Quinto Superior';
+                    else if (puesto <= corteTercio) r.categoriaMerito = 'Tercio Superior';
+                    else r.categoriaMerito = 'Regular';
+                }
+            });
+
+            // Filtrar vista si se eligió una sección puntual, manteniendo su puesto oficial del grado
+            const resultadosVisibles = (filtroSeccion === 'TODAS')
+                ? resultadosGrado
+                : resultadosGrado.filter(r => String(r.id_sec) === String(filtroSeccion));
+
+            // Renderizar cabecera
+            thead.innerHTML = `
+                <tr>
+                    <th style="position: sticky; left: 0; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 8px; min-width: 64px; text-align: center; border-right: 1px solid #3b82f6;">Puesto</th>
+                    <th style="position: sticky; left: 64px; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 6px; min-width: 52px; text-align: center; border-right: 1px solid #3b82f6;">Sec.</th>
+                    <th style="position: sticky; left: 116px; z-index: 4; background: #1e3a8a; color: #ffffff; padding: 10px 12px; min-width: 240px; text-align: left; border-right: 2px solid #93c5fd;">Apellidos y Nombres</th>
+                    <th style="background: #0f172a; color: #fde047; padding: 10px 8px; min-width: 92px; text-align: center; border-right: 1px solid #334155;">Puntaje Grado</th>
+                    <th style="background: #1e3a8a; color: #ffffff; padding: 10px 6px; min-width: 64px; text-align: center; border-right: 1px solid #3b82f6;">Áreas</th>
+                    <th style="background: #1e3a8a; color: #ffffff; padding: 10px 8px; min-width: 115px; text-align: center; border-right: 2px solid #93c5fd;">Mérito</th>
+                    ${areasMerito.map(a => `
+                        <th title="${escaparHtmlDash(a.nombreCompleto || a.nombre)}" style="background: #29438F; color: #ffffff; padding: 8px 6px; min-width: 82px; text-align: center; font-size: 0.72rem; text-transform: uppercase; border-right: 1px solid #3b82f6;">
+                            ${escaparHtmlDash(a.nombre)}
+                        </th>
+                    `).join('')}
+                </tr>
+            `;
+
+            // Renderizar filas
+            let filasHtml = '';
+            resultadosVisibles.forEach((r, idx) => {
+                const esTop3 = r.puestoGrado && r.puestoGrado <= 3;
+                const bgFila = esTop3 ? '#fefce8' : (idx % 2 === 0 ? '#ffffff' : '#f8fafc');
+
+                let badgePuesto = '<span style="color:#94a3b8;">─</span>';
+                if (r.puestoGrado === 1) badgePuesto = '<span style="background:#eab308; color:#ffffff; font-weight:800; padding:2px 8px; border-radius:999px;">1°</span>';
+                else if (r.puestoGrado === 2) badgePuesto = '<span style="background:#64748b; color:#ffffff; font-weight:800; padding:2px 8px; border-radius:999px;">2°</span>';
+                else if (r.puestoGrado === 3) badgePuesto = '<span style="background:#b45309; color:#ffffff; font-weight:800; padding:2px 8px; border-radius:999px;">3°</span>';
+                else if (r.puestoGrado) badgePuesto = `<strong style="color:#1e293b;">${r.puestoGrado}°</strong>`;
+
+                const textoPuntaje = r.puntajeGrado !== null ? r.puntajeGrado.toFixed(3) : '─';
+
+                let colorMerito = '#64748b';
+                let bgMerito = '#f1f5f9';
+                if (r.puestoGrado && r.puestoGrado <= 3) { colorMerito = '#854d0e'; bgMerito = '#fef08a'; }
+                else if (r.categoriaMerito === 'Décimo Superior') { colorMerito = '#15803d'; bgMerito = '#dcfce7'; }
+                else if (r.categoriaMerito === 'Quinto Superior') { colorMerito = '#1d4ed8'; bgMerito = '#dbeafe'; }
+                else if (r.categoriaMerito === 'Tercio Superior') { colorMerito = '#0369a1'; bgMerito = '#e0f2fe'; }
+
+                filasHtml += `
+                    <tr style="background: ${bgFila}; border-bottom: 1px solid #e2e8f0;">
+                        <td style="position: sticky; left: 0; z-index: 2; background: ${bgFila}; padding: 7px 6px; text-align: center; border-right: 1px solid #e2e8f0;">${badgePuesto}</td>
+                        <td style="position: sticky; left: 64px; z-index: 2; background: ${bgFila}; padding: 7px 6px; text-align: center; font-weight: 700; color: #0284c7; border-right: 1px solid #e2e8f0;">"${escaparHtmlDash(r.nombre_sec)}"</td>
+                        <td style="position: sticky; left: 116px; z-index: 2; background: ${bgFila}; padding: 7px 12px; font-weight: 600; color: #0f172a; white-space: nowrap; border-right: 2px solid #cbd5e1;">${escaparHtmlDash(r.nombre_completo)}</td>
+                        <td style="padding: 7px 8px; text-align: center; font-weight: 800; font-size: 0.86rem; color: #1e3a8a; background: #eff6ff; border-right: 1px solid #cbd5e1;">${textoPuntaje}</td>
+                        <td style="padding: 7px 6px; text-align: center; font-weight: 600; color: #475569; border-right: 1px solid #e2e8f0;">${r.totalAreasEvaluadas}</td>
+                        <td style="padding: 7px 8px; text-align: center; border-right: 2px solid #cbd5e1;">
+                            <span style="background: ${bgMerito}; color: ${colorMerito}; font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;">
+                                ${escaparHtmlDash(r.categoriaMerito)}
+                            </span>
+                        </td>
+                        ${r.detalleAreas.map(det => {
+                            if (det.estado === 'EXONERADO') {
+                                return `<td title="Exonerado de Educación Religiosa (no entra en suma ni divisor)" style="padding: 6px 4px; text-align: center; border-right: 1px solid #f1f5f9;">
+                                    <span style="background: #fef3c7; color: #92400e; font-size: 0.7rem; font-weight: 700; padding: 2px 6px; border-radius: 4px;">EXO</span>
+                                </td>`;
+                            }
+                            if (det.estado === 'SIN_NOTA') {
+                                return `<td style="padding: 6px 4px; text-align: center; color: #94a3b8; border-right: 1px solid #f1f5f9;">─</td>`;
+                            }
+                            return `<td title="Competencias: ${det.letras.join(', ')}" style="padding: 6px 4px; text-align: center; font-weight: 600; color: #1e293b; border-right: 1px solid #f1f5f9;">
+                                ${det.puntaje.toFixed(2)}
+                            </td>`;
+                        }).join('')}
+                    </tr>
+                `;
+            });
+
+            tbody.innerHTML = filasHtml;
+
+            const textoAnio = selAnio.options[selAnio.selectedIndex]?.text || '';
+            const textoFiltroSec = selSeccion.options[selSeccion.selectedIndex]?.text || '';
+
+            elResumen.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 14px; font-size: 0.82rem; color: #1e3a8a;">
+                    <div>
+                        <strong>${escaparHtmlDash(textoAnio)}</strong> · <strong>${escaparHtmlDash(periodoIV.nombre_periodo)}</strong> · ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)} (${escaparHtmlDash(textoFiltroSec)})
+                    </div>
+                    <div style="display: flex; gap: 14px; font-weight: 700;">
+                        <span>Evaluados en grado: ${totalConNotas}</span>
+                        <span>Décimo Sup.: Top ${corteDecimo}</span>
+                        <span>Quinto Sup.: Top ${corteQuinto}</span>
+                        <span>Tercio Sup.: Top ${corteTercio}</span>
+                    </div>
+                </div>
+            `;
+
+            // Guardar datos para PDF y Excel
+            window.meritoProgresoState.ultimoHtmlPrint = `
+                <html>
+                <head>
+                    <meta charset="UTF-8">
+                    <title>Orden de Mérito - ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)}</title>
+                    <style>
+                        @page { size: A4 landscape; margin: 1cm; }
+                        body { font-family: sans-serif; color: #1e293b; margin: 0; font-size: 7.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                        h2 { margin: 0 0 4px 0; font-size: 11pt; color: #1e3a8a; text-align: center; text-transform: uppercase; }
+                        .sub { text-align: center; font-size: 8.5pt; color: #475569; font-weight: bold; margin-bottom: 10px; }
+                        table { width: 100%; border-collapse: collapse; }
+                        th, td { border: 1px solid #cbd5e1; padding: 3px 5px; text-align: center; }
+                        th { background: #1e3a8a; color: #ffffff; }
+                    </style>
+                </head>
+                <body>
+                    <h2>Cuadro Oficial de Orden de Mérito por Grado (Normativa MINEDU)</h2>
+                    <div class="sub">${escaparHtmlDash(textoAnio)} | ${escaparHtmlDash(periodoIV.nombre_periodo)} | ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)} — ${escaparHtmlDash(textoFiltroSec)}</div>
+                    <table>
+                        <thead>${thead.innerHTML.replace(/position:\s*sticky;?/g, '')}</thead>
+                        <tbody>${tbody.innerHTML.replace(/position:\s*sticky;?/g, '')}</tbody>
+                    </table>
+                </body>
+                </html>
+            `;
+
+            window.meritoProgresoState.ultimoDatosExcel = {
+                anio: textoAnio,
+                periodo: periodoIV.nombre_periodo,
+                nivel,
+                grado,
+                filtroSeccion: textoFiltroSec,
+                areasMerito,
+                resultadosVisibles
+            };
+
+            if (btnPrint) btnPrint.style.display = 'inline-flex';
+            if (btnExcel) btnExcel.style.display = 'inline-flex';
+
+        } catch (err) {
+            console.error("Error calculando Orden de Mérito:", err);
+            tbody.innerHTML = `<tr><td style="padding: 24px; text-align: center; color: #dc2626; font-weight: 600;">Error al calcular el orden de mérito: ${escaparHtmlDash(err.message)}</td></tr>`;
+        }
+    }
+
+    function imprimirOrdenMeritoPDF() {
+        if (!window.meritoProgresoState.ultimoHtmlPrint) {
+            return alert("Primero calcule el orden de mérito.");
+        }
+        const v = window.open('', '_blank');
+        v.document.write(window.meritoProgresoState.ultimoHtmlPrint);
+        v.document.close();
+        v.onload = () => v.print();
+    }
+
+    async function exportarOrdenMeritoExcel() {
+        const datos = window.meritoProgresoState.ultimoDatosExcel;
+        if (!datos || !datos.resultadosVisibles || datos.resultadosVisibles.length === 0) {
+            return alert("Primero calcule el orden de mérito.");
+        }
+
+        if (typeof XLSX === 'undefined') {
+            await new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+                script.onload = resolve;
+                script.onerror = () => reject(new Error('No se pudo cargar la librería de Excel.'));
+                document.head.appendChild(script);
+            });
+        }
+
+        const { anio, periodo, nivel, grado, filtroSeccion, areasMerito, resultadosVisibles } = datos;
+        const aoa = [
+            ['CUADRO DE ORDEN DE MÉRITO POR GRADO (NORMATIVA MINEDU)'],
+            [`${anio} | ${periodo} | ${nivel} ${grado} — ${filtroSeccion}`],
+            [],
+            [
+                'Puesto Grado',
+                'Sección',
+                'DNI',
+                'Apellidos y Nombres',
+                'Puntaje Grado (Milésimo)',
+                'Áreas Evaluadas',
+                'Categoría Mérito',
+                ...areasMerito.map(a => a.nombre)
+            ]
+        ];
+
+        resultadosVisibles.forEach(r => {
+            aoa.push([
+                r.puestoGrado ?? '─',
+                r.nombre_sec,
+                r.dni,
+                r.nombre_completo,
+                r.puntajeGrado !== null ? Number(r.puntajeGrado.toFixed(3)) : '─',
+                r.totalAreasEvaluadas,
+                r.categoriaMerito,
+                ...r.detalleAreas.map(det => {
+                    if (det.estado === 'EXONERADO') return 'EXO';
+                    if (det.estado === 'SIN_NOTA') return '─';
+                    return Number(det.puntaje.toFixed(2));
+                })
+            ]);
+        });
+
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!merges'] = [
+            { s: { r: 0, c: 0 }, e: { r: 0, c: 6 + areasMerito.length } },
+            { s: { r: 1, c: 0 }, e: { r: 1, c: 6 + areasMerito.length } }
+        ];
+        ws['!cols'] = [
+            { wch: 13 }, { wch: 9 }, { wch: 12 }, { wch: 38 }, { wch: 20 }, { wch: 15 }, { wch: 18 },
+            ...areasMerito.map(() => ({ wch: 16 }))
+        ];
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Orden de Mérito');
+
+        const slug = `Orden_Merito_${nivel}_${grado}`.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+/g, '_');
+        XLSX.writeFile(wb, `${slug}.xlsx`);
     }

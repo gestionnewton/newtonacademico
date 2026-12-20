@@ -328,6 +328,9 @@
                         <button type="button" id="btn-main-tab-seccion" class="sub-tab-btn" onclick="cambiarMainTabProgreso('seccion')" style="flex: 1; justify-content: center; border-radius: 8px; padding: 12px; font-weight: 700; border-bottom: none;">
                             <span class="material-symbols-outlined">picture_as_pdf</span> Informes por Sección
                         </button>
+                        <button type="button" id="btn-main-tab-consolidado" class="tab-btn" onclick="cambiarMainTabProgreso('consolidado')">
+                            Consolidado
+                        </button>
                         <button type="button" id="btn-main-tab-config" class="sub-tab-btn" onclick="cambiarMainTabProgreso('config')" style="flex: 1; justify-content: center; border-radius: 8px; padding: 12px; font-weight: 700; border-bottom: none;">
                             <span class="material-symbols-outlined">tune</span> Configurar Fusiones
                         </button>
@@ -425,6 +428,207 @@
                             <button type="button" class="btn-primary" onclick="generarInformeProgresoSeccionPDF()" style="height: 50px; padding: 0 35px; font-weight: bold; background-color: #0284c7; border-color: #0284c7; font-size: 1rem; border-radius: 10px; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.2);">
                                 <span class="material-symbols-outlined" style="font-size: 24px;">picture_as_pdf</span> Compilar e Imprimir Informes PDF
                             </button>
+                        </div>
+                    </div>
+
+                    <!-- NUEVO: ENTORNO DE CONSOLIDADO POR ÁREAS FUSIONADAS -->
+                    <div id="entorno-progreso-consolidado" style="display: none;">
+                        <!-- Barra de Sub-pestañas dentro de Consolidado -->
+                        <div style="display: flex; gap: 8px; border-bottom: 2px solid #e2e8f0; margin-bottom: 16px; padding-bottom: 10px; flex-wrap: wrap;">
+                            <button type="button" id="btn-subtab-cons-sabana" onclick="cambiarSubTabConsolidado('sabana')"
+                                style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px; border: none; font-weight: 700; font-size: 0.84rem; cursor: pointer; background: #29438F; color: #ffffff;">
+                                <span class="material-symbols-outlined" style="font-size: 18px;">grid_on</span>
+                                Sábana Consolidada
+                            </button>
+                            <button type="button" id="btn-subtab-cons-merito" onclick="cambiarSubTabConsolidado('merito')"
+                                style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px; border: none; font-weight: 700; font-size: 0.84rem; cursor: pointer; background: #f1f5f9; color: #475569;">
+                                <span class="material-symbols-outlined" style="font-size: 18px;">military_tech</span>
+                                Orden de Mérito
+                            </button>
+                        </div>
+
+                        <!-- ========================================================= -->
+                        <!-- SUB-PESTAÑA 1: SÁBANA CONSOLIDADA                         -->
+                        <!-- ========================================================= -->
+                        <div id="subpanel-cons-sabana">
+                            <div class="card shadow-soft" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                                    <div>
+                                        <h4 style="margin: 0; font-size: 1rem; color: #1e293b; text-transform: uppercase; font-weight: 700;">
+                                            Sábana Consolidada por Áreas y Competencias
+                                        </h4>
+                                        <p style="margin: 2px 0 0 0; font-size: 0.82rem; color: #64748b;">
+                                            Visualiza los calificativos consolidados según las reglas de fusión del año académico seleccionado
+                                        </p>
+                                    </div>
+                                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                        <button type="button" id="btn-imprimir-consolidado" class="btn-primary" onclick="imprimirConsolidadoPDF()" style="display: none; height: 38px; padding: 0 14px; font-size: 0.82rem; font-weight: 600; background: #0284c7; border-color: #0284c7; align-items: center; gap: 6px;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">print</span> Imprimir / PDF
+                                        </button>
+                                        <button type="button" id="btn-exportar-consolidado-excel" onclick="exportarConsolidadoExcel()"
+                                            style="display: none; height: 38px; align-items: center; gap: 6px; background: #15803d; color: #ffffff; border: none; border-radius: 8px; padding: 0 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">table_view</span>
+                                            Descargar Excel
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Barra de 5 Filtros -->
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; background: #f8fafc; padding: 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 18px; align-items: end;">
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Año Académico</label>
+                                        <select id="progreso-cons-anio" class="input-style" onchange="onCambiarAnioConsolidado()" style="height: 38px; font-weight: 600;">
+                                            <option value="">Cargando...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Periodo</label>
+                                        <select id="progreso-cons-periodo" class="input-style" onchange="limpiarTablaConsolidado()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Nivel</label>
+                                        <select id="progreso-cons-nivel" class="input-style" onchange="onCambiarNivelConsolidado()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Grado</label>
+                                        <select id="progreso-cons-grado" class="input-style" onchange="onCambiarGradoConsolidado()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Sección</label>
+                                        <select id="progreso-cons-seccion" class="input-style" onchange="limpiarTablaConsolidado()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <button type="button" class="btn-primary" onclick="generarTablaConsolidado()" style="width: 100%; height: 38px; font-weight: 700; background: #29438F; border-color: #29438F; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">table_view</span> Ver Consolidado
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Estado inicial vacío -->
+                                <div id="progreso-cons-empty-state" style="text-align: center; padding: 36px 20px; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px;">
+                                    <span class="material-symbols-outlined" style="font-size: 40px; color: #94a3b8; display: block; margin-bottom: 8px;">grid_on</span>
+                                    Seleccione el <strong>Año Académico, Periodo, Nivel, Grado y Sección</strong> (o todas las secciones) y haga clic en <strong>Ver Consolidado</strong>.
+                                </div>
+
+                                <!-- Contenedor de resultados -->
+                                <div id="progreso-cons-tabla-contenedor" style="display: none;">
+                                    <div id="progreso-cons-resumen-bar" style="margin-bottom: 12px;"></div>
+
+                                    <div style="overflow-x: auto; max-height: 70vh; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff;">
+                                        <table id="tabla-progreso-consolidado" style="width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.8rem;">
+                                            <thead id="thead-progreso-consolidado"></thead>
+                                            <tbody id="tbody-progreso-consolidado"></tbody>
+                                        </table>
+                                    </div>
+
+                                    <div id="progreso-cons-leyenda" style="margin-top: 16px;"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ========================================================= -->
+                        <!-- SUB-PESTAÑA 2: ORDEN DE MÉRITO (IV BIMESTRE - MINEDU)     -->
+                        <!-- ========================================================= -->
+                        <div id="subpanel-cons-merito" style="display: none;">
+                            <div class="card shadow-soft" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                                    <div>
+                                        <h4 style="margin: 0; font-size: 1rem; color: #1e293b; text-transform: uppercase; font-weight: 700;">
+                                            Cuadro de Orden de Mérito por Grado (Normativa MINEDU)
+                                        </h4>
+                                        <p style="margin: 2px 0 0 0; font-size: 0.82rem; color: #64748b;">
+                                            Cálculo oficial SIAGIE (R.V.M. N.° 094-2020-MINEDU / R.V.M. N.° 048-2024-MINEDU) · Escala 2.500 a 10.000 truncado al milésimo
+                                        </p>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                        <span id="merito-cons-periodo-badge" style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 6px 12px; border-radius: 8px; font-size: 0.78rem; font-weight: 700;">
+                                            Periodo: IV Bimestre (Cierre anual)
+                                        </span>
+                                        <button type="button" id="btn-imprimir-merito" class="btn-primary" onclick="imprimirOrdenMeritoPDF()" style="display: none; height: 38px; padding: 0 14px; font-size: 0.82rem; font-weight: 600; background: #0284c7; border-color: #0284c7; align-items: center; gap: 6px;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">print</span> Imprimir / PDF
+                                        </button>
+                                        <button type="button" id="btn-exportar-merito-excel" onclick="exportarOrdenMeritoExcel()"
+                                            style="display: none; height: 38px; align-items: center; gap: 6px; background: #15803d; color: #ffffff; border: none; border-radius: 8px; padding: 0 14px; font-size: 0.82rem; font-weight: 600; cursor: pointer;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">table_view</span>
+                                            Descargar Excel
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Barra de Filtros de Orden de Mérito -->
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; background: #f8fafc; padding: 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 18px; align-items: end;">
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Año Académico</label>
+                                        <select id="merito-cons-anio" class="input-style" onchange="onCambiarAnioOrdenMerito()" style="height: 38px; font-weight: 600;">
+                                            <option value="">Cargando...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Nivel</label>
+                                        <select id="merito-cons-nivel" class="input-style" onchange="onCambiarNivelOrdenMerito()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Grado</label>
+                                        <select id="merito-cons-grado" class="input-style" onchange="onCambiarGradoOrdenMerito()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                        <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase;">Vista de Sección</label>
+                                        <select id="merito-cons-seccion" class="input-style" onchange="limpiarTablaOrdenMerito()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <button type="button" class="btn-primary" onclick="generarOrdenMeritoConsolidado()" style="width: 100%; height: 38px; font-weight: 700; background: #29438F; border-color: #29438F; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">calculate</span> Calcular Mérito
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Estado inicial vacío -->
+                                <div id="merito-cons-empty-state" style="text-align: center; padding: 36px 20px; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px;">
+                                    <span class="material-symbols-outlined" style="font-size: 40px; color: #94a3b8; display: block; margin-bottom: 8px;">military_tech</span>
+                                    Seleccione el <strong>Año Académico, Nivel y Grado</strong>, y haga clic en <strong>Calcular Mérito</strong> para generar el cuadro oficial del IV Bimestre.
+                                </div>
+
+                                <!-- Contenedor de resultados -->
+                                <div id="merito-cons-tabla-contenedor" style="display: none;">
+                                    <div id="merito-cons-resumen-bar" style="margin-bottom: 12px;"></div>
+
+                                    <div style="overflow-x: auto; max-height: 70vh; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff;">
+                                        <table id="tabla-progreso-merito" style="width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.8rem;">
+                                            <thead id="thead-progreso-merito"></thead>
+                                            <tbody id="tbody-progreso-merito"></tbody>
+                                        </table>
+                                    </div>
+
+                                    <div style="margin-top: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; font-size: 0.76rem; color: #475569; display: flex; flex-wrap: wrap; gap: 16px;">
+                                        <span><strong>Escala MINEDU:</strong> AD = 4 | A = 3 | B = 2.5 | C = 1</span>
+                                        <span><strong>Puntaje Área:</strong> (Σ Competencias / (N° Comp. × 4)) × 10</span>
+                                        <span><strong>EXO:</strong> Educación Religiosa sin calificativo (exonerado: no suma ni entra en el divisor)</span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -1077,6 +1281,8 @@
     
 
     <script src="supabase-config.js"></script>
-    <script src="auth.js"></script> <script src="app.js"></script>
+    <script src="auth.js"></script> 
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>
