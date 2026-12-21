@@ -1109,6 +1109,52 @@ function inicializarFechaReporte() {
 
 
 
+    // --- CARGAR AÑOS ACADÉMICOS Y LISTAR PERIODOS DEL AÑO SELECCIONADO ---
+    async function inicializarTabPeriodos() {
+        const selectAnio = document.getElementById('per-filtro-anio');
+        if (!selectAnio) return;
+
+        const valorPrevio = selectAnio.value;
+
+        try {
+            const { data: anios, error } = await supabaseClient
+                .from('anio_academico')
+                .select('*')
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+
+            if (!anios || anios.length === 0) {
+                selectAnio.innerHTML = '<option value="">Sin años registrados</option>';
+                await cargarListaPeriodos();
+                return;
+            }
+
+            const anioActivo = anios.find(a => String(a.estado || '').trim().toUpperCase() === 'ACTIVO');
+
+            selectAnio.innerHTML = '<option value="">Seleccionar Año...</option>' +
+                anios.map(a => {
+                    const etiqueta = a.nombre || a.nombre_anio || `Año ${a.id_anio}`;
+                    const esActivo = anioActivo && String(a.id_anio) === String(anioActivo.id_anio);
+                    return `<option value="${a.id_anio}">${escaparHtmlDash(etiqueta)}${esActivo ? ' (Activo)' : ''}</option>`;
+                }).join('');
+
+            if (valorPrevio && anios.some(a => String(a.id_anio) === String(valorPrevio))) {
+                selectAnio.value = valorPrevio;
+            } else if (anioActivo) {
+                selectAnio.value = String(anioActivo.id_anio);
+            } else {
+                selectAnio.value = String(anios[0].id_anio);
+            }
+
+            await cargarListaPeriodos();
+
+        } catch (err) {
+            console.error("Error al cargar años académicos en Periodos:", err.message);
+            selectAnio.innerHTML = '<option value="">Error al cargar años</option>';
+        }
+    }
+
     // --- GUARDAR PERIODO (Bimestre/Trimestre) ---
     const formPeriodo = document.getElementById('form-periodo');
 
@@ -1116,40 +1162,48 @@ function inicializarFechaReporte() {
         formPeriodo.addEventListener('submit', async (e) => {
             e.preventDefault();
             
-            const nombre = document.getElementById('per-nombre').value;
+            const nombre = document.getElementById('per-nombre').value.trim();
             const inicio = document.getElementById('per-inicio').value;
             const fin = document.getElementById('per-fin').value;
+            let idAnioSeleccionado = document.getElementById('per-filtro-anio')?.value;
+
+            if (inicio > fin) {
+                return alert("La fecha de inicio no puede ser posterior a la fecha de fin.");
+            }
 
             try {
-                // 1. Buscamos el id_anio del registro "ACTIVO" más reciente
-                const { data: anio, error: errorAnio } = await supabaseClient
-                    .from('anio_academico')
-                    .select('id_anio')
-                    .eq('estado', 'ACTIVO') // Cambio: Usamos el texto exacto que mencionas
-                    .order('created_at', { ascending: false }) // Tomamos el más reciente
-                    .limit(1)
-                    .single();
+                // Si no hay un año elegido en el desplegable, usamos el año ACTIVO más reciente como respaldo
+                if (!idAnioSeleccionado) {
+                    const { data: anio, error: errorAnio } = await supabaseClient
+                        .from('anio_academico')
+                        .select('id_anio')
+                        .eq('estado', 'ACTIVO')
+                        .order('created_at', { ascending: false })
+                        .limit(1)
+                        .single();
 
-                if (errorAnio || !anio) {
-                    throw new Error("No se encontró ningún año académico con estado 'ACTIVO' en la base de datos.");
+                    if (errorAnio || !anio) {
+                        throw new Error("Seleccione un año académico o configure uno con estado 'ACTIVO' en la base de datos.");
+                    }
+                    idAnioSeleccionado = anio.id_anio;
                 }
 
-                // 2. Insertamos el periodo usando ese ID encontrado
+                // Insertamos el periodo vinculado al año académico seleccionado
                 const { error: errorInsert } = await supabaseClient
                     .from('periodos_evaluacion')
                     .insert([{
                         nombre_periodo: nombre,
                         fecha_inicio: inicio,
                         fecha_fin: fin,
-                        id_anio: anio.id_anio,
+                        id_anio: idAnioSeleccionado,
                         activo: false 
                     }]);
 
                 if (errorInsert) throw errorInsert;
 
-                alert("Periodo guardado correctamente para el año académico actual.");
+                alert("Periodo guardado correctamente.");
                 formPeriodo.reset();
-                cargarListaPeriodos(); 
+                await cargarListaPeriodos(); 
 
             } catch (err) {
                 console.error("Error al guardar periodo:", err.message);
@@ -1158,17 +1212,35 @@ function inicializarFechaReporte() {
         });
     }
 
-    // --- FUNCIÓN PARA MOSTRAR PERIODOS ---
+    // --- FUNCIÓN PARA MOSTRAR PERIODOS FILTRADOS POR AÑO ACADÉMICO ---
     async function cargarListaPeriodos() {
         const listaDiv = document.getElementById('lista-periodos');
         if (!listaDiv) return;
 
+        const idAnio = document.getElementById('per-filtro-anio')?.value;
+        if (!idAnio) {
+            listaDiv.innerHTML = '<p style="color:#64748b; text-align:center; padding:15px;">Seleccione un año académico para visualizar sus periodos.</p>';
+            return;
+        }
+
+        listaDiv.innerHTML = '<p style="color:#64748b; text-align:center; padding:10px;">Cargando periodos...</p>';
+
         const { data: periodos, error } = await supabaseClient
             .from('periodos_evaluacion')
             .select('*')
+            .eq('id_anio', idAnio)
             .order('fecha_inicio', { ascending: true });
 
-        if (error) return;
+        if (error) {
+            console.error("Error al cargar periodos:", error.message);
+            listaDiv.innerHTML = `<p style="color:red;">Error al cargar los periodos: ${escaparHtmlDash(error.message)}</p>`;
+            return;
+        }
+
+        if (!periodos || periodos.length === 0) {
+            listaDiv.innerHTML = '<p style="color:#64748b; text-align:center; padding:15px; background:#f8fafc; border-radius:8px; border:1px dashed #cbd5e1;">No hay periodos registrados para el año académico seleccionado.</p>';
+            return;
+        }
 
         let html = `
             <table class="tabla-app" style="width:100%; margin-top:10px;">
@@ -1184,17 +1256,20 @@ function inicializarFechaReporte() {
         `;
 
         periodos.forEach(p => {
+            const nombreSeguroHtml = escaparHtmlDash(p.nombre_periodo);
+            const nombreSeguroJs = String(p.nombre_periodo || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
             const estadoLabel = p.activo 
                 ? '<span class="badge bg-success">ACTIVO</span>' 
                 : '<span class="badge bg-danger">CERRADO</span>';
             
             const botonAccion = p.activo 
-                ? '<button class="btn-secondary" disabled>En curso</button>' 
-                : `<button class="btn-primary-sm" onclick="confirmarActivacion('${p.id_periodo}', '${p.nombre_periodo}')">Activar</button>`;
+                ? `<button type="button" class="btn-error btn-sm" onclick="confirmarCierrePeriodo('${p.id_periodo}', '${nombreSeguroJs}')">Cerrar periodo</button>` 
+                : `<button type="button" class="btn-primary-sm" onclick="confirmarActivacion('${p.id_periodo}', '${nombreSeguroJs}')">Activar</button>`;
 
             html += `
                 <tr>
-                    <td><strong>${p.nombre_periodo}</strong></td>
+                    <td><strong>${nombreSeguroHtml}</strong></td>
                     <td>${p.fecha_inicio} a ${p.fecha_fin}</td>
                     <td>${estadoLabel}</td>
                     <td>${botonAccion}</td>
@@ -1206,8 +1281,8 @@ function inicializarFechaReporte() {
         listaDiv.innerHTML = html;
     }
 
-    // Llamar a la carga inicial de la lista
-    cargarListaPeriodos();
+    // Llamar a la carga inicial del selector y la lista
+    inicializarTabPeriodos();
 
 
 
@@ -2510,6 +2585,11 @@ function inicializarFechaReporte() {
             listarHorarios();
         }
 
+        // --- Gestión de Periodos ---
+        if (tabName === 'periodos') {
+            await inicializarTabPeriodos();
+        }
+
         // --- Usuarios: Listado ---
         if (tabName === 'usuarios-lista') {
             const selectRol = document.getElementById('filtro-user-rol');
@@ -2812,10 +2892,29 @@ function inicializarFechaReporte() {
                 if (error) throw error;
 
                 alert("¡Periodo activado con éxito!");
-                cargarListaPeriodos(); // Refrescamos la tabla
+                await cargarListaPeriodos(); // Refrescamos la tabla
 
             } catch (err) {
                 alert("Error al activar: " + err.message);
+            }
+        }
+    }
+
+    async function confirmarCierrePeriodo(idPeriodo, nombre) {
+        if (confirm(`¿Estás seguro de cerrar el periodo "${nombre}"? Una vez cerrado, no se podrán registrar ni modificar calificaciones en este periodo.`)) {
+            try {
+                const { error } = await supabaseClient
+                    .from('periodos_evaluacion')
+                    .update({ activo: false })
+                    .eq('id_periodo', idPeriodo);
+
+                if (error) throw error;
+
+                alert("¡Periodo cerrado con éxito!");
+                await cargarListaPeriodos(); // Refrescamos la tabla
+
+            } catch (err) {
+                alert("Error al cerrar el periodo: " + err.message);
             }
         }
     }
@@ -3763,6 +3862,8 @@ async function eliminarFeriado(id) {
                 }
             }
         }
+
+        if (sectionId === 'configuracion') { inicializarTabPeriodos(); }
 
         // "Evaluación" permite entrar si tiene permiso para REGISTRAR o para VISUALIZAR
         if (sectionId === 'evaluacion' && !esAdministradorGlobal) {
