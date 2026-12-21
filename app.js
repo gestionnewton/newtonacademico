@@ -6361,7 +6361,7 @@ async function eliminarFeriado(id) {
                         </div>
 
                         <div class="ie-header-row">
-                            <img src="https://i.postimg.cc/Z5zvmYcM/logo-Newton-ticket-PDF.jpg" class="header-insignia" alt="Insignia Corp">
+                            <img src="https://i.postimg.cc/MZ09fd1p/Newton-Leon1.png" class="header-insignia" alt="Insignia Corp">
                             <div style="flex: 1; display: flex; justify-content: space-between; align-items: center;">
                                 <div class="institution-title">
                                     <h2>I.E.P. Ciencias Aplicadas Sir Isaac Newton</h2>
@@ -9475,7 +9475,7 @@ async function eliminarFeriado(id) {
                 </head>
                 <body>
                     <div class="ie-header">
-                        <img src="https://i.postimg.cc/Z5zvmYcM/logo-Newton-ticket-PDF.jpg" class="ie-logo" alt="Insignia">
+                        <img src="https://i.postimg.cc/MZ09fd1p/Newton-Leon1.png" class="ie-logo" alt="Insignia">
                         <div class="ie-title" style="flex: 1;">
                             <h2>I.E.P. Ciencias Aplicadas Sir Isaac Newton</h2>
                             <p>Mollendo • Islay • Arequipa — Código Modular: ${codigoModular}</p>
