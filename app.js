@@ -5565,6 +5565,10 @@ async function eliminarFeriado(id) {
         } else if (tipoEntorno === 'seccion') {
             document.getElementById('btn-main-tab-seccion')?.classList.add('active');
             if (elSec) elSec.style.display = 'block';
+            const panelSit = document.getElementById('subpanel-sec-situacion');
+            if (panelSit && panelSit.style.display === 'block') {
+                await inicializarSubTabSituacionFinal();
+            }
         } else if (tipoEntorno === 'consolidado') {
             document.getElementById('btn-main-tab-consolidado')?.classList.add('active');
             if (elCons) elCons.style.display = 'block';
@@ -5960,6 +5964,233 @@ async function eliminarFeriado(id) {
      * Ajustes estructurales: Título arriba de todo, insignia a la izquierda con datos de la IE al lado, 
      * cuadro de estudiante sin línea divisoria horizontal y sello de Dirección por encima de la línea inferior.
      */
+
+    /**
+     * Determina la Situación Final del estudiante al cierre del año (IV Bimestre)
+     * según RVM N.° 094-2020-MINEDU y RVM N.° 048-2024-MINEDU (EBR).
+     * @param {Array} areasIVBimestre - [{ nombreArea, competencias: [{ descripcion, nota }] }]
+     * @param {string} nivel - 'Inicial', 'Primaria' o 'Secundaria'
+     * @param {string} grado - Ej: '1°', '2°', '3°', '4°', '5°', '6°'
+     */
+    function calcularSituacionFinalMinedu(areasIVBimestre, nivel, grado) {
+        const nivelNorm = String(nivel || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+            .toUpperCase();
+
+        const matchGrado = String(grado || '').match(/\d+/);
+        const gradoNum = matchGrado ? parseInt(matchGrado[0], 10) : 0;
+
+        // 1. Educación Inicial y 1.° Grado de Primaria: Promoción automática
+        if (nivelNorm === 'INICIAL' || (nivelNorm === 'PRIMARIA' && gradoNum === 1)) {
+            return {
+                estado: 'PROMOVIDO DE GRADO',
+                tipo: 'PROMOVIDO',
+                mensaje: '¡Felicitaciones!',
+                areasRecuperar: []
+            };
+        }
+
+        // 2. Excluir Competencias Transversales (y Tutoría sin notas curriculares)
+        const escalasValidas = new Set(['AD', 'A', 'B', 'C']);
+        const areasEvaluadas = [];
+
+        (areasIVBimestre || []).forEach(area => {
+            const nombreArea = String(area.nombreArea || '').trim();
+            if (/transversal|tutor[ií]a/i.test(nombreArea)) return;
+
+            const notasComp = (area.competencias || [])
+                .filter(c => !/transversal|se desenvuelve en entornos virtuales|gestiona su aprendizaje de manera aut[oó]noma/i.test(String(c.descripcion || '')))
+                .map(c => String(c.nota || '').trim().toUpperCase())
+                .filter(nota => escalasValidas.has(nota));
+
+            if (notasComp.length === 0) return;
+
+            const total = notasComp.length;
+            const cantADoA = notasComp.filter(n => n === 'AD' || n === 'A').length;
+            const cantMinB = notasComp.filter(n => n === 'AD' || n === 'A' || n === 'B').length;
+            const cantC = notasComp.filter(n => n === 'C').length;
+
+            // Regla de redondeo MINEDU para competencias impares
+            const mitadOMas = Math.ceil(total / 2);          // Ej: 3 -> 2, 5 -> 3
+            const masDeLaMitad = Math.floor(total / 2) + 1;  // Ej: 3 -> 2, 4 -> 3, 5 -> 3
+
+            areasEvaluadas.push({
+                nombreArea,
+                total,
+                cantADoA,
+                cantMinB,
+                cantC,
+                cumpleMitadADoA: cantADoA >= mitadOMas,
+                cumpleMitadMinB: cantMinB >= mitadOMas,
+                cEnMasDeLaMitad: cantC >= masDeLaMitad,
+                cEnMitadOMas: cantC >= mitadOMas
+            });
+        });
+
+        // Respaldo si aún no hay calificativos registrados en el IV Bimestre
+        if (areasEvaluadas.length === 0) {
+            return {
+                estado: 'PENDIENTE DE EVALUACIÓN',
+                tipo: 'PENDIENTE',
+                mensaje: 'Sin calificativos registrados en el IV Bimestre.',
+                areasRecuperar: []
+            };
+        }
+
+        // 3. Evaluación por Nivel y Grado (Cierre de diciembre)
+        if (nivelNorm === 'PRIMARIA') {
+            // Causal de permanencia en Primaria (2.° a 6.°): 'C' en más de la mitad en 4 o más áreas
+            const areasPermanencia = areasEvaluadas.filter(a => a.cEnMasDeLaMitad).length;
+
+            // Grados intermedios de ciclo: 3.° y 5.° grado
+            if (gradoNum === 3 || gradoNum === 5) {
+                const cumplePromocion = areasEvaluadas.every(a => a.cumpleMitadMinB);
+                if (cumplePromocion) {
+                    return {
+                        estado: 'PROMOVIDO DE GRADO',
+                        tipo: 'PROMOVIDO',
+                        mensaje: '¡Felicitaciones!',
+                        areasRecuperar: []
+                    };
+                }
+                if (areasPermanencia >= 4) {
+                    return {
+                        estado: 'PERMANECE EN EL GRADO',
+                        tipo: 'PERMANECE',
+                        mensaje: '',
+                        areasRecuperar: []
+                    };
+                }
+                const areasRecuperar = areasEvaluadas
+                    .filter(a => a.cantC > 0)
+                    .map(a => a.nombreArea);
+
+                return {
+                    estado: 'REQUIERE RECUPERACIÓN',
+                    tipo: 'RECUPERACION',
+                    mensaje: '',
+                    areasRecuperar
+                };
+            }
+
+            // Grados de fin de ciclo: 2.°, 4.° y 6.° grado
+            if (gradoNum === 2 || gradoNum === 4 || gradoNum === 6) {
+                const areasConADoA = areasEvaluadas.filter(a => a.cumpleMitadADoA).length;
+                const sinNingunaC = areasEvaluadas.every(a => a.cantC === 0);
+
+                if (areasConADoA >= 4 && sinNingunaC) {
+                    return {
+                        estado: 'PROMOVIDO DE GRADO',
+                        tipo: 'PROMOVIDO',
+                        mensaje: '¡Felicitaciones!',
+                        areasRecuperar: []
+                    };
+                }
+                if (areasPermanencia >= 4) {
+                    return {
+                        estado: 'PERMANECE EN EL GRADO',
+                        tipo: 'PERMANECE',
+                        mensaje: '',
+                        areasRecuperar: []
+                    };
+                }
+
+                // Áreas a recuperar: las que tienen 'C' y, si no alcanza las 4 áreas con AD/A, las que impidieron llegar al mínimo
+                const areasRecuperar = areasEvaluadas
+                    .filter(a => a.cantC > 0 || (areasConADoA < 4 && !a.cumpleMitadADoA))
+                    .map(a => a.nombreArea);
+
+                return {
+                    estado: 'REQUIERE RECUPERACIÓN',
+                    tipo: 'RECUPERACION',
+                    mensaje: '',
+                    areasRecuperar
+                };
+            }
+        }
+
+        if (nivelNorm === 'SECUNDARIA') {
+            // Grados intermedios de ciclo VI y VII: 1.°, 3.° y 4.° grado
+            if (gradoNum === 1 || gradoNum === 3 || gradoNum === 4) {
+                const cumplePromocion = areasEvaluadas.every(a => a.cumpleMitadMinB);
+                const areasPermanencia = areasEvaluadas.filter(a => a.cEnMasDeLaMitad).length;
+
+                if (cumplePromocion) {
+                    return {
+                        estado: 'PROMOVIDO DE GRADO',
+                        tipo: 'PROMOVIDO',
+                        mensaje: '¡Felicitaciones!',
+                        areasRecuperar: []
+                    };
+                }
+                if (areasPermanencia >= 4) {
+                    return {
+                        estado: 'PERMANECE EN EL GRADO',
+                        tipo: 'PERMANECE',
+                        mensaje: '',
+                        areasRecuperar: []
+                    };
+                }
+                const areasRecuperar = areasEvaluadas
+                    .filter(a => a.cantC > 0)
+                    .map(a => a.nombreArea);
+
+                return {
+                    estado: 'REQUIERE RECUPERACIÓN',
+                    tipo: 'RECUPERACION',
+                    mensaje: '',
+                    areasRecuperar
+                };
+            }
+
+            // Grados de fin de ciclo VI y VII: 2.° y 5.° grado (RVM N.° 048-2024-MINEDU)
+            if (gradoNum === 2 || gradoNum === 5) {
+                const areasConADoA = areasEvaluadas.filter(a => a.cumpleMitadADoA).length;
+                const sinNingunaC = areasEvaluadas.every(a => a.cantC === 0);
+                // En 2.° y 5.° de Secundaria (diciembre): 'C' en la mitad o más de las competencias en 4 o más áreas
+                const areasPermanencia = areasEvaluadas.filter(a => a.cEnMitadOMas).length;
+
+                if (areasConADoA >= 3 && sinNingunaC) {
+                    return {
+                        estado: 'PROMOVIDO DE GRADO',
+                        tipo: 'PROMOVIDO',
+                        mensaje: '¡Felicitaciones!',
+                        areasRecuperar: []
+                    };
+                }
+                if (areasPermanencia >= 4) {
+                    return {
+                        estado: 'PERMANECE EN EL GRADO',
+                        tipo: 'PERMANECE',
+                        mensaje: '',
+                        areasRecuperar: []
+                    };
+                }
+
+                // Áreas a recuperar: las que tienen 'C' y, si no alcanza las 3 áreas con AD/A, las que impidieron llegar al mínimo
+                const areasRecuperar = areasEvaluadas
+                    .filter(a => a.cantC > 0 || (areasConADoA < 3 && !a.cumpleMitadADoA))
+                    .map(a => a.nombreArea);
+
+                return {
+                    estado: 'REQUIERE RECUPERACIÓN',
+                    tipo: 'RECUPERACION',
+                    mensaje: '',
+                    areasRecuperar
+                };
+            }
+        }
+
+        return {
+            estado: 'PENDIENTE DE EVALUACIÓN',
+            tipo: 'PENDIENTE',
+            mensaje: 'Grado o nivel no parametrizado.',
+            areasRecuperar: []
+        };
+    }
+
     async function generarInformeProgresoSeccionPDF() {
         const idSec = document.getElementById('progreso-sec-seccion').value;
         const nivel = document.getElementById('progreso-sec-nivel').value;
@@ -5975,13 +6206,14 @@ async function eliminarFeriado(id) {
             const anioLectivo = window.evalAnioActivo?.nombre_anio || '2026';
             const codigoModular = (nivel === 'Primaria') ? '1662360' : '1518554';
 
-            // 1. Descarga inicial de metadatos del aula en paralelo
-            const [resMatriculas, resAsignaciones, resPeriodos, resEscalas, resOrdenPDF] = await Promise.all([
+            // 1. Descarga inicial de metadatos del aula y reglas de fusión en paralelo
+            const [resMatriculas, resAsignaciones, resPeriodos, resEscalas, resOrdenPDF, resFusiones] = await Promise.all([
                 supabaseClient.from('matriculas').select('id_est, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)').eq('id_sec', idSec).eq('estado', 'ACTIVO'),
                 supabaseClient.from('cursos_asignados').select('id_asignacion, id_curso, cursos!fk_cursos(nombre_curso)').eq('id_sec', idSec).eq('id_anio', window.evalAnioActivo.id_anio),
                 supabaseClient.from('periodos_evaluacion').select('id_periodo, nombre_periodo').eq('id_anio', window.evalAnioActivo.id_anio).order('fecha_inicio', { ascending: true }),
                 window.evalEscalasCalificacion ? Promise.resolve({ data: window.evalEscalasCalificacion }) : supabaseClient.from('escalas_calificacion').select('*'),
-                supabaseClient.from('config_orden_pdf').select('orden_elementos, elementos_ocultos').eq('id_anio', window.evalAnioActivo.id_anio).maybeSingle()
+                supabaseClient.from('config_orden_pdf').select('orden_elementos, elementos_ocultos').eq('id_anio', window.evalAnioActivo.id_anio).maybeSingle(),
+                supabaseClient.from('config_fusiones').select('*').eq('id_anio', window.evalAnioActivo.id_anio).order('id_fusion', { ascending: true })
             ]);
 
             if (resMatriculas.error) throw resMatriculas.error;
@@ -5989,6 +6221,15 @@ async function eliminarFeriado(id) {
             if (resPeriodos.error) throw resPeriodos.error;
             if (resEscalas.error) throw resEscalas.error;
             if (resOrdenPDF.error) throw resOrdenPDF.error;
+            if (resFusiones.error) throw resFusiones.error;
+
+            // Sincronizar reglas de fusión del año lectivo activo
+            window.rulesFusionesCursos = (resFusiones.data || []).map(item => ({
+                id: item.id_fusion,
+                nombre: item.nombre_fusion,
+                cursosIds: item.cursos_ids || [],
+                promediar: item.promediar
+            }));
 
             const alumnos = (resMatriculas.data || []).map(m => ({
                 id_est: m.id_est || m.estudiantes?.id_est,
@@ -6003,6 +6244,13 @@ async function eliminarFeriado(id) {
             window.evalEscalasCalificacion = resEscalas.data || [];
             const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
             const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
+
+            // Identificar el IV Bimestre (cierre del periodo lectivo)
+            let periodoIV = periodos.find(p => /(\biv\b|\b4\b|cuarto)/i.test(String(p.nombre_periodo || '')));
+            if (!periodoIV && periodos.length > 0) {
+                periodoIV = periodos[periodos.length - 1];
+            }
+            const idPeriodoIV = periodoIV ? periodoIV.id_periodo : null;
 
             const idsAsignaciones = asignaciones.map(a => a.id_asignacion);
             const idsEstudiantes = alumnos.map(a => a.id_est);
@@ -6072,8 +6320,21 @@ async function eliminarFeriado(id) {
                         
                         .badge-pdf-nota { display: inline-block; font-weight: 800; font-size: 0.85rem; color: #0f172a; text-align: center; }
                         
-                        .legend-container { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; margin-bottom: 10px; font-size: 0.7rem; color: #475569; font-weight: 600; display: flex; gap: 15px; align-items: center; }
+                        .legend-container { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 12px; margin-bottom: 8px; font-size: 0.7rem; color: #475569; font-weight: 600; display: flex; gap: 15px; align-items: center; }
                         .legend-title { color: #29438F; font-weight: 700; text-transform: uppercase; font-size: 0.68rem; }
+
+                        .situacion-final-box { margin-right: 185px; border-radius: 8px; padding: 8px 12px; border: 1px solid #cbd5e1; background: #f8fafc; font-size: 0.75rem; line-height: 1.35; }
+                        .situacion-final-box.sf-promovido { background: #f0fdf4; border-color: #86efac; }
+                        .situacion-final-box.sf-recuperacion { background: #fffbeb; border-color: #fcd34d; }
+                        .situacion-final-box.sf-permanece { background: #fef2f2; border-color: #fca5a5; }
+                        .sf-header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+                        .sf-label { font-weight: 700; text-transform: uppercase; color: #334155; font-size: 0.72rem; }
+                        .sf-estado { font-weight: 800; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.3px; }
+                        .sf-promovido .sf-estado { color: #15803d; }
+                        .sf-recuperacion .sf-estado { color: #b45309; }
+                        .sf-permanece .sf-estado { color: #b91c1c; }
+                        .sf-detalle { margin-top: 3px; font-size: 0.73rem; color: #1e293b; font-weight: 600; }
+                        .sf-promovido .sf-detalle { color: #166534; font-weight: 700; }
                         
                         .seal-floating-wrapper { position: absolute; bottom: 14mm; right: 10mm; display: flex; flex-direction: column; align-items: center; text-align: center; width: 170px; }
                         .seal-img { width: 145px; height: auto; margin-bottom: -2px; mix-blend-mode: multiply; }
@@ -6091,6 +6352,7 @@ async function eliminarFeriado(id) {
             // 4. CICLO DE COMPILACIÓN: Generar un folio A4 independiente por estudiante
             alumnos.forEach(alumno => {
                 const notasAlumno = calificacionesTodas.filter(n => n.id_est == alumno.id_est);
+                const areasIVBimestre = [];
 
                 htmlPrint += `
                     <div class="report-page">
@@ -6191,6 +6453,8 @@ async function eliminarFeriado(id) {
                             competenciasArea.push({ id_asignacion: asig.id_asignacion, id_curso: asig.id_curso, listaComps: comps });
                         });
 
+                        const registroAreaIV = { nombreArea: regla.nombre, competencias: [] };
+
                         if (regla.promediar) {
                             const maxCompetencias = Math.max(...competenciasArea.map(c => c.listaComps.length), 0);
                             const idPrimerCurso = regla.cursosIds[0];
@@ -6230,6 +6494,9 @@ async function eliminarFeriado(id) {
                                     if (contador > 0) {
                                         const lit = calcularEscalaPorPromedioDecimal(sumaDecimales / contador);
                                         htmlPrint += `<span class="badge-pdf-nota">${lit}</span>`;
+                                        if (idPeriodoIV && String(p.id_periodo) === String(idPeriodoIV)) {
+                                            registroAreaIV.competencias.push({ descripcion: descripcionMostrar, nota: lit });
+                                        }
                                     } else { htmlPrint += '─'; }
                                     htmlPrint += `</td>`;
                                 });
@@ -6249,15 +6516,22 @@ async function eliminarFeriado(id) {
                                     periodos.forEach(p => {
                                         const nota = shortcutBuscarNota(notasAlumno, cArea.id_asignacion, p.id_periodo, comp.id_competencia);
                                         htmlPrint += `<td style="text-align:center; ${thickBorderStyle}">${nota ? `<span class="badge-pdf-nota">${nota}</span>` : '─'}</td>`;
+                                        if (nota && idPeriodoIV && String(p.id_periodo) === String(idPeriodoIV)) {
+                                            registroAreaIV.competencias.push({ descripcion: comp.descripcion_competencia, nota });
+                                        }
                                     });
                                     contadorGlobal++; htmlPrint += `</tr>`;
                                 });
                             });
                         }
+
+                        areasIVBimestre.push(registroAreaIV);
+
                     } else if (item.tipo === 'CURSO') {
                         const asig = item.raw;
                         const nombreCurso = asig.cursos?.nombre_curso || 'Curso';
                         const compsDelCurso = competencias.filter(c => c.id_curso == asig.id_curso);
+                        const registroAreaIV = { nombreArea: nombreCurso, competencias: [] };
 
                         compsDelCurso.forEach((comp, idx) => {
                             const isLastRow = (idx === compsDelCurso.length - 1);
@@ -6269,11 +6543,36 @@ async function eliminarFeriado(id) {
                             periodos.forEach(p => {
                                 const nota = shortcutBuscarNota(notasAlumno, asig.id_asignacion, p.id_periodo, comp.id_competencia);
                                 htmlPrint += `<td style="text-align:center; ${thickBorderStyle}">${nota ? `<span class="badge-pdf-nota">${nota}</span>` : '─'}</td>`;
+                                if (nota && idPeriodoIV && String(p.id_periodo) === String(idPeriodoIV)) {
+                                    registroAreaIV.competencias.push({ descripcion: comp.descripcion_competencia, nota });
+                                }
                             });
                             htmlPrint += `</tr>`;
                         });
+
+                        areasIVBimestre.push(registroAreaIV);
                     }
                 });
+
+                // Calcular Situación Final según normativa MINEDU (IV Bimestre)
+                const sitFinal = calcularSituacionFinalMinedu(areasIVBimestre, nivel, grado);
+                let claseSf = '';
+                let detalleSfHtml = '';
+
+                if (sitFinal.tipo === 'PROMOVIDO') {
+                    claseSf = 'sf-promovido';
+                    detalleSfHtml = `<div class="sf-detalle">${sitFinal.mensaje}</div>`;
+                } else if (sitFinal.tipo === 'RECUPERACION') {
+                    claseSf = 'sf-recuperacion';
+                    const listaAreas = sitFinal.areasRecuperar.length > 0
+                        ? sitFinal.areasRecuperar.join(', ')
+                        : 'Por definir';
+                    detalleSfHtml = `<div class="sf-detalle"><strong>Áreas a recuperar:</strong> ${listaAreas}</div>`;
+                } else if (sitFinal.tipo === 'PERMANECE') {
+                    claseSf = 'sf-permanece';
+                } else if (sitFinal.mensaje) {
+                    detalleSfHtml = `<div class="sf-detalle">${sitFinal.mensaje}</div>`;
+                }
 
                 htmlPrint += `
                             </tbody>
@@ -6285,6 +6584,14 @@ async function eliminarFeriado(id) {
                             <span><strong>A</strong>: Logro Esperado</span>
                             <span><strong>B</strong>: En Proceso</span>
                             <span><strong>C</strong>: En Inicio</span>
+                        </div>
+
+                        <div class="situacion-final-box ${claseSf}">
+                            <div class="sf-header">
+                                <span class="sf-label">Situación Final:</span>
+                                <span class="sf-estado">${sitFinal.estado}</span>
+                            </div>
+                            ${detalleSfHtml}
                         </div>
 
                         <div class="seal-floating-wrapper">
@@ -8542,4 +8849,676 @@ async function eliminarFeriado(id) {
 
         const slug = `Orden_Merito_${nivel}_${grado}`.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+/g, '_');
         XLSX.writeFile(wb, `${slug}.xlsx`);
+    }
+
+    //================================================================================================
+    // =================================================================
+    // SUB-PESTAÑA: SITUACIÓN FINAL (INFORMES POR SECCIÓN)
+    // =================================================================
+    window.situacionFinalSecState = {
+        seccionesAnio: [],
+        periodoIV: null,
+        ultimoHtmlPrint: ''
+    };
+
+    function cambiarSubTabSeccion(subTab) {
+        const btnBoletas = document.getElementById('btn-subtab-sec-boletas');
+        const btnSituacion = document.getElementById('btn-subtab-sec-situacion');
+        const panelBoletas = document.getElementById('subpanel-sec-boletas');
+        const panelSituacion = document.getElementById('subpanel-sec-situacion');
+
+        if (subTab === 'situacion') {
+            if (btnBoletas) { btnBoletas.style.background = '#f1f5f9'; btnBoletas.style.color = '#475569'; }
+            if (btnSituacion) { btnSituacion.style.background = '#29438F'; btnSituacion.style.color = '#ffffff'; }
+            if (panelBoletas) panelBoletas.style.display = 'none';
+            if (panelSituacion) panelSituacion.style.display = 'block';
+            inicializarSubTabSituacionFinal();
+        } else {
+            if (btnBoletas) { btnBoletas.style.background = '#29438F'; btnBoletas.style.color = '#ffffff'; }
+            if (btnSituacion) { btnSituacion.style.background = '#f1f5f9'; btnSituacion.style.color = '#475569'; }
+            if (panelBoletas) panelBoletas.style.display = 'block';
+            if (panelSituacion) panelSituacion.style.display = 'none';
+        }
+    }
+
+    function limpiarTablaSituacionFinal() {
+        const cont = document.getElementById('sit-sec-tabla-contenedor');
+        const empty = document.getElementById('sit-sec-empty-state');
+        const btnPrint = document.getElementById('btn-imprimir-situacion-final');
+        if (cont) cont.style.display = 'none';
+        if (empty) empty.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        window.situacionFinalSecState.ultimoHtmlPrint = '';
+    }
+
+    async function inicializarSubTabSituacionFinal() {
+        const selAnio = document.getElementById('sit-sec-anio');
+        if (!selAnio) return;
+
+        selAnio.innerHTML = '<option value="">Cargando años...</option>';
+        limpiarTablaSituacionFinal();
+
+        try {
+            const [resAnios, resEscalas] = await Promise.all([
+                supabaseClient
+                    .from('anio_academico')
+                    .select('*')
+                    .order('created_at', { ascending: false }),
+                window.evalEscalasCalificacion && window.evalEscalasCalificacion.length > 0
+                    ? Promise.resolve({ data: window.evalEscalasCalificacion })
+                    : supabaseClient.from('escalas_calificacion').select('*').order('valor_decimal', { ascending: false })
+            ]);
+
+            if (resAnios.error) throw resAnios.error;
+            if (resEscalas.error) throw resEscalas.error;
+
+            window.evalEscalasCalificacion = resEscalas.data || [];
+            const anios = resAnios.data || [];
+
+            if (anios.length === 0) {
+                selAnio.innerHTML = '<option value="">Sin años registrados</option>';
+                return;
+            }
+
+            const anioActivo = anios.find(a => String(a.estado || '').trim().toUpperCase() === 'ACTIVO');
+
+            selAnio.innerHTML = '<option value="">Seleccione Año...</option>' +
+                anios.map(a => {
+                    const etiqueta = a.nombre || a.nombre_anio || `Año ${a.id_anio}`;
+                    const esActivo = anioActivo && String(a.id_anio) === String(anioActivo.id_anio);
+                    return `<option value="${a.id_anio}" ${esActivo ? 'selected' : ''}>${escaparHtmlDash(etiqueta)}${esActivo ? ' (Activo)' : ''}</option>`;
+                }).join('');
+
+            if (anioActivo) {
+                selAnio.value = String(anioActivo.id_anio);
+                await onCambiarAnioSituacionFinal();
+            }
+        } catch (err) {
+            console.error("Error inicializando Situación Final:", err);
+            selAnio.innerHTML = '<option value="">Error al cargar años</option>';
+        }
+    }
+
+    async function onCambiarAnioSituacionFinal() {
+        const idAnio = document.getElementById('sit-sec-anio')?.value;
+        const selNivel = document.getElementById('sit-sec-nivel');
+        const selGrado = document.getElementById('sit-sec-grado');
+        const selSeccion = document.getElementById('sit-sec-seccion');
+        const badgePeriodo = document.getElementById('sit-sec-periodo-badge');
+
+        limpiarTablaSituacionFinal();
+        window.situacionFinalSecState.periodoIV = null;
+
+        selNivel.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selNivel.disabled = true;
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!idAnio) return;
+
+        try {
+            const [resPeriodos, resSecciones] = await Promise.all([
+                supabaseClient
+                    .from('periodos_evaluacion')
+                    .select('id_periodo, nombre_periodo, fecha_inicio')
+                    .eq('id_anio', idAnio)
+                    .order('fecha_inicio', { ascending: true }),
+                supabaseClient
+                    .from('secciones')
+                    .select('id_sec, nivel, grado, nombre_sec')
+                    .eq('id_anio', idAnio)
+            ]);
+
+            if (resPeriodos.error) throw resPeriodos.error;
+            if (resSecciones.error) throw resSecciones.error;
+
+            const periodos = resPeriodos.data || [];
+            window.situacionFinalSecState.seccionesAnio = resSecciones.data || [];
+
+            let periodoIV = periodos.find(p => /(\biv\b|\b4\b|cuarto)/i.test(String(p.nombre_periodo || '')));
+            if (!periodoIV && periodos.length > 0) {
+                periodoIV = periodos[periodos.length - 1];
+            }
+            window.situacionFinalSecState.periodoIV = periodoIV || null;
+
+            if (badgePeriodo) {
+                badgePeriodo.textContent = periodoIV
+                    ? `Periodo evaluado: ${periodoIV.nombre_periodo}`
+                    : 'Periodo: Sin IV Bimestre configurado';
+            }
+
+            const nivelesUnicos = [...new Set(window.situacionFinalSecState.seccionesAnio.map(s => s.nivel).filter(Boolean))]
+                .sort((a, b) => a.localeCompare(b, 'es'));
+
+            selNivel.innerHTML = '<option value="">Seleccione Nivel...</option>' +
+                nivelesUnicos.map(n => `<option value="${escaparHtmlDash(n)}">${escaparHtmlDash(n)}</option>`).join('');
+            selNivel.disabled = false;
+        } catch (err) {
+            console.error("Error cargando niveles/periodos en Situación Final:", err);
+        }
+    }
+
+    function onCambiarNivelSituacionFinal() {
+        const nivel = document.getElementById('sit-sec-nivel')?.value;
+        const selGrado = document.getElementById('sit-sec-grado');
+        const selSeccion = document.getElementById('sit-sec-seccion');
+
+        limpiarTablaSituacionFinal();
+        selGrado.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selGrado.disabled = true;
+        selSeccion.disabled = true;
+
+        if (!nivel) return;
+
+        const gradosUnicos = [...new Set(
+            window.situacionFinalSecState.seccionesAnio
+                .filter(s => s.nivel === nivel)
+                .map(s => s.grado)
+                .filter(Boolean)
+        )].sort((a, b) => String(a).localeCompare(String(b), 'es', { numeric: true }));
+
+        selGrado.innerHTML = '<option value="">Seleccione Grado...</option>' +
+            gradosUnicos.map(g => `<option value="${escaparHtmlDash(g)}">${escaparHtmlDash(g)}</option>`).join('');
+        selGrado.disabled = false;
+    }
+
+    function onCambiarGradoSituacionFinal() {
+        const nivel = document.getElementById('sit-sec-nivel')?.value;
+        const grado = document.getElementById('sit-sec-grado')?.value;
+        const selSeccion = document.getElementById('sit-sec-seccion');
+
+        limpiarTablaSituacionFinal();
+        selSeccion.innerHTML = '<option value="">Seleccione...</option>';
+        selSeccion.disabled = true;
+
+        if (!nivel || !grado) return;
+
+        const seccionesFiltradas = window.situacionFinalSecState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado)
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesFiltradas.length === 0) {
+            selSeccion.innerHTML = '<option value="">Sin secciones</option>';
+            return;
+        }
+
+        selSeccion.innerHTML = `
+            <option value="TODAS">Todas las secciones (${seccionesFiltradas.length})</option>
+            ${seccionesFiltradas.map(s => `<option value="${s.id_sec}">Sección "${escaparHtmlDash(s.nombre_sec)}"</option>`).join('')}
+        `;
+        selSeccion.disabled = false;
+    }
+
+    async function generarTablaSituacionFinal() {
+        const selAnio = document.getElementById('sit-sec-anio');
+        const selNivel = document.getElementById('sit-sec-nivel');
+        const selGrado = document.getElementById('sit-sec-grado');
+        const selSeccion = document.getElementById('sit-sec-seccion');
+
+        const idAnio = selAnio?.value;
+        const nivel = selNivel?.value;
+        const grado = selGrado?.value;
+        const idSecSeleccionada = selSeccion?.value;
+
+        if (!idAnio || !nivel || !grado || !idSecSeleccionada) {
+            return alert("Por favor, seleccione Año Académico, Nivel, Grado y Sección.");
+        }
+
+        const periodoIV = window.situacionFinalSecState.periodoIV;
+        if (!periodoIV) {
+            return alert("No se encontró un IV Bimestre configurado para el año académico seleccionado.");
+        }
+
+        const esTodasSecciones = (idSecSeleccionada === 'TODAS');
+        const seccionesObjetivo = window.situacionFinalSecState.seccionesAnio
+            .filter(s => s.nivel === nivel && s.grado === grado && (esTodasSecciones || String(s.id_sec) === String(idSecSeleccionada)))
+            .sort((a, b) => String(a.nombre_sec || '').localeCompare(String(b.nombre_sec || ''), 'es'));
+
+        if (seccionesObjetivo.length === 0) {
+            return alert("No se encontraron secciones válidas para los filtros seleccionados.");
+        }
+
+        const idsSecciones = seccionesObjetivo.map(s => s.id_sec);
+        const mapaNombreSec = new Map(seccionesObjetivo.map(s => [String(s.id_sec), s.nombre_sec || '']));
+
+        const contTabla = document.getElementById('sit-sec-tabla-contenedor');
+        const emptyState = document.getElementById('sit-sec-empty-state');
+        const thead = document.getElementById('thead-sit-sec');
+        const tbody = document.getElementById('tbody-sit-sec');
+        const elResumen = document.getElementById('sit-sec-resumen-bar');
+        const btnPrint = document.getElementById('btn-imprimir-situacion-final');
+
+        emptyState.style.display = 'none';
+        contTabla.style.display = 'block';
+        if (btnPrint) btnPrint.style.display = 'none';
+        elResumen.innerHTML = '';
+        thead.innerHTML = '';
+        tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #475569; font-weight: 600;">Calculando Situación Final de los estudiantes...</td></tr>';
+
+        try {
+            const [resFusiones, resOrdenPDF, matriculas, asignaciones, resEscalas] = await Promise.all([
+                supabaseClient
+                    .from('config_fusiones')
+                    .select('*')
+                    .eq('id_anio', idAnio)
+                    .order('id_fusion', { ascending: true }),
+                supabaseClient
+                    .from('config_orden_pdf')
+                    .select('orden_elementos, elementos_ocultos')
+                    .eq('id_anio', idAnio)
+                    .maybeSingle(),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('matriculas')
+                        .select('id_est, id_sec, estudiantes(id_est, apellido_paterno, apellido_materno, nombres, dni)')
+                        .in('id_sec', idsSecciones)
+                        .eq('estado', 'ACTIVO')
+                        .order('id_est', { ascending: true })
+                ),
+                obtenerTodosRegistrosPaginados(() =>
+                    supabaseClient
+                        .from('cursos_asignados')
+                        .select('id_asignacion, id_curso, id_sec, cursos(id_curso, nombre_curso)')
+                        .in('id_sec', idsSecciones)
+                        .eq('id_anio', idAnio)
+                        .order('id_asignacion', { ascending: true })
+                ),
+                window.evalEscalasCalificacion && window.evalEscalasCalificacion.length > 0
+                    ? Promise.resolve({ data: window.evalEscalasCalificacion })
+                    : supabaseClient.from('escalas_calificacion').select('*').order('valor_decimal', { ascending: false })
+            ]);
+
+            if (resFusiones.error) throw resFusiones.error;
+            if (resOrdenPDF.error) throw resOrdenPDF.error;
+            if (resEscalas.error) throw resEscalas.error;
+
+            window.evalEscalasCalificacion = resEscalas.data || [];
+
+            const alumnos = (matriculas || []).map(m => {
+                const est = m.estudiantes || {};
+                const idEst = m.id_est || est.id_est;
+                return {
+                    id_est: String(idEst),
+                    id_sec: String(m.id_sec),
+                    nombre_sec: mapaNombreSec.get(String(m.id_sec)) || '',
+                    dni: est.dni || '────────',
+                    nombre_completo: `${est.apellido_paterno || ''} ${est.apellido_materno || ''}, ${est.nombres || ''}`.toUpperCase().trim()
+                };
+            }).sort((a, b) => {
+                if (esTodasSecciones) {
+                    const compSec = a.nombre_sec.localeCompare(b.nombre_sec, 'es');
+                    if (compSec !== 0) return compSec;
+                }
+                return a.nombre_completo.localeCompare(b.nombre_completo, 'es');
+            });
+
+            if (alumnos.length === 0) {
+                tbody.innerHTML = '<tr><td style="padding: 28px; text-align: center; color: #64748b; font-weight: 600;">No hay estudiantes con matrícula ACTIVA en la selección elegida.</td></tr>';
+                return;
+            }
+
+            const idsCursosUnicos = [...new Set((asignaciones || []).map(a => a.id_curso).filter(Boolean))];
+            const idsAsignaciones = (asignaciones || []).map(a => a.id_asignacion);
+            const idsEstudiantes = alumnos.map(a => a.id_est);
+
+            const [competencias, calificaciones] = await Promise.all([
+                idsCursosUnicos.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('competencias')
+                            .select('id_competencia, id_curso, descripcion_competencia')
+                            .in('id_curso', idsCursosUnicos)
+                            .order('id_competencia', { ascending: true })
+                    )
+                    : Promise.resolve([]),
+                idsAsignaciones.length > 0 && idsEstudiantes.length > 0
+                    ? obtenerTodosRegistrosPaginados(() =>
+                        supabaseClient
+                            .from('calificaciones')
+                            .select('id_est, id_asignacion, id_competencia, id_escala')
+                            .eq('id_periodo', periodoIV.id_periodo)
+                            .in('id_asignacion', idsAsignaciones)
+                            .in('id_est', idsEstudiantes)
+                            .order('id_nota', { ascending: true })
+                    )
+                    : Promise.resolve([])
+            ]);
+
+            // Índices rápidos en memoria
+            const asigPorSecYCurso = new Map();
+            const cursosCatalogo = new Map();
+            (asignaciones || []).forEach(a => {
+                asigPorSecYCurso.set(`${a.id_sec}:${a.id_curso}`, String(a.id_asignacion));
+                if (!cursosCatalogo.has(String(a.id_curso))) {
+                    cursosCatalogo.set(String(a.id_curso), a.cursos?.nombre_curso || `Curso #${a.id_curso}`);
+                }
+            });
+
+            const compsPorCurso = new Map();
+            (competencias || []).forEach(c => {
+                const k = String(c.id_curso);
+                if (!compsPorCurso.has(k)) compsPorCurso.set(k, []);
+                compsPorCurso.get(k).push(c);
+            });
+
+            const notasIndex = new Map();
+            (calificaciones || []).forEach(n => {
+                if (n.id_escala && String(n.id_escala).trim() !== '') {
+                    notasIndex.set(`${n.id_est}:${n.id_asignacion}:${n.id_competencia}`, String(n.id_escala).trim().toUpperCase());
+                }
+            });
+
+            // Reglas de fusión y orden/visibilidad del año seleccionado
+            const reglasFusion = (resFusiones.data || []).map(item => ({
+                id: item.id_fusion,
+                nombre: item.nombre_fusion,
+                cursosIds: (item.cursos_ids || []).map(Number),
+                promediar: Boolean(item.promediar)
+            }));
+
+            const dbOrdenPDF = resOrdenPDF.data ? (resOrdenPDF.data.orden_elementos || []) : [];
+            const dbOcultosPDF = resOrdenPDF.data ? (resOrdenPDF.data.elementos_ocultos || []) : [];
+
+            const cursosEnFusiones = new Set();
+            reglasFusion.forEach(r => r.cursosIds.forEach(cid => cursosEnFusiones.add(Number(cid))));
+
+            const fusionesDisponibles = [];
+            reglasFusion.forEach(regla => {
+                if (regla.cursosIds.some(cid => cursosCatalogo.has(String(cid)))) {
+                    fusionesDisponibles.push({ tipo: 'FUSION', id: regla.id, raw: regla });
+                }
+            });
+
+            const cursosLibresDisponibles = [];
+            cursosCatalogo.forEach((nombreCurso, idCursoStr) => {
+                const idCursoNum = Number(idCursoStr);
+                if (!cursosEnFusiones.has(idCursoNum)) {
+                    cursosLibresDisponibles.push({
+                        tipo: 'CURSO',
+                        id: idCursoNum,
+                        raw: { id_curso: idCursoNum, nombre_curso: nombreCurso }
+                    });
+                }
+            });
+
+            const itemsPlanificados = [];
+            dbOrdenPDF.forEach(key => {
+                const [tipo, idStr] = String(key).split(':');
+                if (tipo === 'FUSION') {
+                    const idx = fusionesDisponibles.findIndex(f => String(f.id) === idStr);
+                    if (idx !== -1) { itemsPlanificados.push(fusionesDisponibles[idx]); fusionesDisponibles.splice(idx, 1); }
+                } else if (tipo === 'CURSO') {
+                    const idx = cursosLibresDisponibles.findIndex(c => String(c.id) === idStr);
+                    if (idx !== -1) { itemsPlanificados.push(cursosLibresDisponibles[idx]); cursosLibresDisponibles.splice(idx, 1); }
+                }
+            });
+
+            const ordenFinalAreas = itemsPlanificados.concat(fusionesDisponibles).concat(cursosLibresDisponibles);
+
+            // Cabecera de tabla
+            thead.innerHTML = `
+                <tr style="background: #29438F; color: #ffffff; font-size: 0.76rem; text-transform: uppercase;">
+                    <th style="padding: 10px 8px; width: 45px; text-align: center; border-right: 1px solid #3b82f6;">N°</th>
+                    ${esTodasSecciones ? '<th style="padding: 10px 8px; width: 65px; text-align: center; border-right: 1px solid #3b82f6;">Sec.</th>' : ''}
+                    <th style="padding: 10px 10px; width: 100px; text-align: center; border-right: 1px solid #3b82f6;">DNI</th>
+                    <th style="padding: 10px 12px; min-width: 240px; text-align: left; border-right: 1px solid #3b82f6;">Apellidos y Nombres</th>
+                    <th style="padding: 10px 12px; width: 210px; text-align: center; border-right: 1px solid #3b82f6;">Situación Final</th>
+                    <th style="padding: 10px 12px; text-align: left;">Observación / Áreas a Recuperar</th>
+                </tr>
+            `;
+
+            // Evaluar a cada estudiante
+            let countPromovidos = 0;
+            let countRecuperacion = 0;
+            let countPermanece = 0;
+            let countPendiente = 0;
+            let filasHtml = '';
+
+            alumnos.forEach((alumno, idx) => {
+                const areasIVBimestre = [];
+
+                ordenFinalAreas.forEach(item => {
+                    const llaveVisibilidad = `${item.tipo}:${item.id}`;
+                    if (dbOcultosPDF.includes(llaveVisibilidad)) return;
+
+                    if (item.tipo === 'FUSION') {
+                        const regla = item.raw;
+                        const cursosPresentes = regla.cursosIds.filter(cid => asigPorSecYCurso.has(`${alumno.id_sec}:${cid}`));
+                        if (cursosPresentes.length === 0) return;
+
+                        const registroAreaIV = { nombreArea: regla.nombre, competencias: [] };
+
+                        if (regla.promediar) {
+                            const maxCompetencias = Math.max(
+                                ...cursosPresentes.map(cid => (compsPorCurso.get(String(cid)) || []).length),
+                                0
+                            );
+                            const compsPrioridad1 = compsPorCurso.get(String(regla.cursosIds[0])) || [];
+
+                            for (let i = 0; i < maxCompetencias; i++) {
+                                let descripcion = '';
+                                if (compsPrioridad1[i]) {
+                                    descripcion = compsPrioridad1[i].descripcion_competencia;
+                                } else {
+                                    for (const cid of cursosPresentes) {
+                                        const listaC = compsPorCurso.get(String(cid)) || [];
+                                        if (listaC[i]) { descripcion = listaC[i].descripcion_competencia; break; }
+                                    }
+                                    if (!descripcion) descripcion = `Competencia Consolidada N° ${i + 1}`;
+                                }
+
+                                let sumaDecimales = 0;
+                                let contadorValidas = 0;
+
+                                cursosPresentes.forEach(cid => {
+                                    const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${cid}`);
+                                    if (!idAsig) return;
+                                    const compEspecifica = (compsPorCurso.get(String(cid)) || [])[i];
+                                    if (!compEspecifica) return;
+
+                                    const escalaLetra = notasIndex.get(`${alumno.id_est}:${idAsig}:${compEspecifica.id_competencia}`);
+                                    if (escalaLetra) {
+                                        const escalaObj = window.evalEscalasCalificacion.find(e => String(e.id_escala).toUpperCase() === escalaLetra);
+                                        if (escalaObj && escalaObj.valor_decimal !== undefined && escalaObj.valor_decimal !== null) {
+                                            sumaDecimales += Number(escalaObj.valor_decimal);
+                                            contadorValidas++;
+                                        }
+                                    }
+                                });
+
+                                if (contadorValidas > 0) {
+                                    const lit = calcularEscalaPorPromedioDecimal(sumaDecimales / contadorValidas);
+                                    registroAreaIV.competencias.push({ descripcion, nota: lit });
+                                }
+                            }
+                        } else {
+                            cursosPresentes.forEach(cid => {
+                                const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${cid}`);
+                                const listaC = compsPorCurso.get(String(cid)) || [];
+                                listaC.forEach(comp => {
+                                    const nota = notasIndex.get(`${alumno.id_est}:${idAsig}:${comp.id_competencia}`);
+                                    if (nota) {
+                                        registroAreaIV.competencias.push({ descripcion: comp.descripcion_competencia, nota });
+                                    }
+                                });
+                            });
+                        }
+
+                        areasIVBimestre.push(registroAreaIV);
+
+                    } else if (item.tipo === 'CURSO') {
+                        const cid = item.raw.id_curso;
+                        const idAsig = asigPorSecYCurso.get(`${alumno.id_sec}:${cid}`);
+                        if (!idAsig) return;
+
+                        const listaC = compsPorCurso.get(String(cid)) || [];
+                        const registroAreaIV = { nombreArea: item.raw.nombre_curso, competencias: [] };
+
+                        listaC.forEach(comp => {
+                            const nota = notasIndex.get(`${alumno.id_est}:${idAsig}:${comp.id_competencia}`);
+                            if (nota) {
+                                registroAreaIV.competencias.push({ descripcion: comp.descripcion_competencia, nota });
+                            }
+                        });
+
+                        areasIVBimestre.push(registroAreaIV);
+                    }
+                });
+
+                const sitFinal = calcularSituacionFinalMinedu(areasIVBimestre, nivel, grado);
+
+                let badgeStyle = 'background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;';
+                let clasePdfBadge = 'badge-pendiente';
+                let observacionHtml = '—';
+
+                if (sitFinal.tipo === 'PROMOVIDO') {
+                    countPromovidos++;
+                    badgeStyle = 'background: #dcfce7; color: #15803d; border: 1px solid #86efac;';
+                    clasePdfBadge = 'badge-promovido';
+                    observacionHtml = `<span style="color: #15803d; font-weight: 700;">${escaparHtmlDash(sitFinal.mensaje)}</span>`;
+                } else if (sitFinal.tipo === 'RECUPERACION') {
+                    countRecuperacion++;
+                    badgeStyle = 'background: #fef3c7; color: #b45309; border: 1px solid #fcd34d;';
+                    clasePdfBadge = 'badge-recuperacion';
+                    const areasTxt = sitFinal.areasRecuperar.length > 0
+                        ? sitFinal.areasRecuperar.map(a => escaparHtmlDash(a)).join(', ')
+                        : 'Por definir';
+                    observacionHtml = `<span style="color: #92400e;"><strong>Áreas a recuperar:</strong> ${areasTxt}</span>`;
+                } else if (sitFinal.tipo === 'PERMANECE') {
+                    countPermanece++;
+                    badgeStyle = 'background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;';
+                    clasePdfBadge = 'badge-permanece';
+                    observacionHtml = `<span style="color: #991b1b; font-weight: 600;">Repitencia de grado (Art. 5.1.3 / RVM 048-2024)</span>`;
+                } else {
+                    countPendiente++;
+                    observacionHtml = `<span style="color: #64748b; font-style: italic;">${escaparHtmlDash(sitFinal.mensaje || 'Sin notas en IV Bimestre')}</span>`;
+                }
+
+                const bgFila = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+
+                filasHtml += `
+                    <tr style="background: ${bgFila}; border-bottom: 1px solid #e2e8f0;">
+                        <td style="padding: 8px 6px; text-align: center; font-weight: 700; color: #64748b; border-right: 1px solid #f1f5f9;">${idx + 1}</td>
+                        ${esTodasSecciones ? `<td style="padding: 8px 6px; text-align: center; font-weight: 700; color: #0284c7; border-right: 1px solid #f1f5f9;">"${escaparHtmlDash(alumno.nombre_sec)}"</td>` : ''}
+                        <td style="padding: 8px 10px; text-align: center; color: #475569; font-weight: 600; border-right: 1px solid #f1f5f9;">${escaparHtmlDash(alumno.dni)}</td>
+                        <td style="padding: 8px 12px; font-weight: 600; color: #1e293b; border-right: 1px solid #f1f5f9;">${escaparHtmlDash(alumno.nombre_completo)}</td>
+                        <td style="padding: 8px 10px; text-align: center; border-right: 1px solid #f1f5f9;">
+                            <span class="${clasePdfBadge}" style="${badgeStyle} display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.3px;">
+                                ${escaparHtmlDash(sitFinal.estado)}
+                            </span>
+                        </td>
+                        <td style="padding: 8px 12px; font-size: 0.8rem; line-height: 1.35;">${observacionHtml}</td>
+                    </tr>
+                `;
+            });
+
+            tbody.innerHTML = filasHtml;
+
+            // Barra de resumen estadístico
+            const textoAnio = selAnio.options[selAnio.selectedIndex]?.text || '';
+            const textoSeccion = selSeccion.options[selSeccion.selectedIndex]?.text || '';
+            const codigoModular = (nivel === 'Primaria') ? '1662360' : '1518554';
+
+            elResumen.innerHTML = `
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px;">
+                    <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px; text-align: center;">
+                        <div style="font-size: 0.7rem; font-weight: 700; color: #1e3a8a; text-transform: uppercase;">Total Estudiantes</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: #1e3a8a;">${alumnos.length}</div>
+                    </div>
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px; text-align: center;">
+                        <div style="font-size: 0.7rem; font-weight: 700; color: #15803d; text-transform: uppercase;">Promovidos</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: #15803d;">${countPromovidos}</div>
+                    </div>
+                    <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px; text-align: center;">
+                        <div style="font-size: 0.7rem; font-weight: 700; color: #b45309; text-transform: uppercase;">Requieren Recuperación</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: #b45309;">${countRecuperacion}</div>
+                    </div>
+                    <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px; text-align: center;">
+                        <div style="font-size: 0.7rem; font-weight: 700; color: #b91c1c; text-transform: uppercase;">Permanecen en el Grado</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: #b91c1c;">${countPermanece}</div>
+                    </div>
+                </div>
+            `;
+
+            // Plantilla lista para descarga/impresión en PDF (A4 Vertical)
+            window.situacionFinalSecState.ultimoHtmlPrint = `
+                <html>
+                <head>
+                    <meta charset="UTF-8">
+                    <title>Situación Final - ${escaparHtmlDash(nivel)} ${escaparHtmlDash(grado)}</title>
+                    <style>
+                        @import url('https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400;600;700;800&display=swap');
+                        @page { size: A4 portrait; margin: 12mm; }
+                        body { font-family: 'Anek Latin', sans-serif; color: #1e293b; margin: 0; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                        .ie-header { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+                        .ie-logo { width: 62px; height: 62px; object-fit: contain; mix-blend-mode: multiply; }
+                        .ie-title h2 { margin: 0; font-size: 11.5pt; color: #29438F; text-transform: uppercase; }
+                        .ie-title p { margin: 2px 0 0 0; font-size: 8pt; color: #64748b; font-weight: 600; }
+                        .doc-banner { background: #29438F; color: #ffffff; text-align: center; font-weight: 700; font-size: 10pt; padding: 6px; border-radius: 6px; text-transform: uppercase; margin-bottom: 10px; }
+                        .meta-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 12px; font-size: 8pt; font-weight: 700; color: #1e3a8a; margin-bottom: 10px; }
+                        .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+                        .kpi-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; text-align: center; background: #f8fafc; }
+                        .kpi-box strong { display: block; font-size: 11pt; }
+                        table { width: 100%; border-collapse: collapse; font-size: 7.8pt; }
+                        th { background: #29438F !important; color: #ffffff !important; padding: 6px 5px; border: 1px solid #1e3a8a; text-transform: uppercase; }
+                        td { padding: 4px 6px; border: 1px solid #cbd5e1; vertical-align: middle; }
+                        .badge-promovido { background: #dcfce7 !important; color: #15803d !important; border: 1px solid #86efac; padding: 2px 7px; border-radius: 999px; font-weight: 800; font-size: 7pt; }
+                        .badge-recuperacion { background: #fef3c7 !important; color: #b45309 !important; border: 1px solid #fcd34d; padding: 2px 7px; border-radius: 999px; font-weight: 800; font-size: 7pt; }
+                        .badge-permanece { background: #fee2e2 !important; color: #b91c1c !important; border: 1px solid #fca5a5; padding: 2px 7px; border-radius: 999px; font-weight: 800; font-size: 7pt; }
+                        .badge-pendiente { background: #f1f5f9 !important; color: #475569 !important; border: 1px solid #cbd5e1; padding: 2px 7px; border-radius: 999px; font-weight: 800; font-size: 7pt; }
+                        .seal-box { margin-top: 24px; display: flex; justify-content: flex-end; }
+                        .seal-box img { width: 145px; height: auto; mix-blend-mode: multiply; }
+                    </style>
+                </head>
+                <body>
+                    <div class="ie-header">
+                        <img src="https://i.postimg.cc/Z5zvmYcM/logo-Newton-ticket-PDF.jpg" class="ie-logo" alt="Insignia">
+                        <div class="ie-title" style="flex: 1;">
+                            <h2>I.E.P. Ciencias Aplicadas Sir Isaac Newton</h2>
+                            <p>Mollendo • Islay • Arequipa — Código Modular: ${codigoModular}</p>
+                        </div>
+                    </div>
+                    <div class="doc-banner">Cuadro Oficial de Situación Final de los Estudiantes</div>
+                    <div class="meta-bar">
+                        <span>AÑO ACADÉMICO: ${escaparHtmlDash(textoAnio)}</span>
+                        <span>NIVEL: ${escaparHtmlDash(nivel.toUpperCase())}</span>
+                        <span>GRADO: ${escaparHtmlDash(grado.toUpperCase())}</span>
+                        <span>${escaparHtmlDash(textoSeccion.toUpperCase())}</span>
+                    </div>
+                    <div class="kpi-row">
+                        <div class="kpi-box"><span>TOTAL</span><strong>${alumnos.length}</strong></div>
+                        <div class="kpi-box" style="background:#f0fdf4; border-color:#bbf7d0; color:#15803d;"><span>PROMOVIDOS</span><strong>${countPromovidos}</strong></div>
+                        <div class="kpi-box" style="background:#fffbeb; border-color:#fde68a; color:#b45309;"><span>RECUPERACIÓN</span><strong>${countRecuperacion}</strong></div>
+                        <div class="kpi-box" style="background:#fef2f2; border-color:#fecaca; color:#b91c1c;"><span>PERMANECEN</span><strong>${countPermanece}</strong></div>
+                    </div>
+                    <table>
+                        <thead>${thead.innerHTML}</thead>
+                        <tbody>${tbody.innerHTML}</tbody>
+                    </table>
+                    <div class="seal-box">
+                        <img src="https://i.postimg.cc/nz5Tbf91/firma-y-sello-direccion.jpg" alt="Sello Dirección">
+                    </div>
+                </body>
+                </html>
+            `;
+
+            if (btnPrint) btnPrint.style.display = 'inline-flex';
+
+        } catch (err) {
+            console.error("Error generando tabla de Situación Final:", err);
+            tbody.innerHTML = `<tr><td style="padding: 24px; text-align: center; color: #dc2626; font-weight: 600;">Error al calcular la Situación Final: ${escaparHtmlDash(err.message)}</td></tr>`;
+        }
+    }
+
+    function imprimirSituacionFinalPDF() {
+        if (!window.situacionFinalSecState.ultimoHtmlPrint) {
+            return alert("Primero genere el cuadro de Situación Final.");
+        }
+        const v = window.open('', '_blank');
+        v.document.write(window.situacionFinalSecState.ultimoHtmlPrint);
+        v.document.close();
+        v.onload = () => v.print();
     }

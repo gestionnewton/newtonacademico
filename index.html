@@ -402,32 +402,122 @@
                     <!-- ENTORNO 2: EMISIÓN MASIVA POR SECCIÓN (PDF)                       -->
                     <!-- ================================================================= -->
                     <div id="entorno-progreso-seccion" style="display: none;">
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 15px; background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #e2e8f0; margin-bottom: 25px; box-sizing: border-box;">
-                            <div class="input-wrapper">
-                                <label style="font-weight: 700; font-size: 0.82rem; color: #475569;">Nivel Académico</label>
-                                <select id="progreso-sec-nivel" class="input-style" onchange="cargarGradosProgresoSec()">
-                                    <option value="">Seleccione...</option>
-                                    <option value="Primaria">Primaria</option>
-                                    <option value="Secundaria">Secundaria</option>
-                                </select>
-                            </div>
-                            <div class="input-wrapper">
-                                <label style="font-weight: 700; font-size: 0.82rem; color: #475569;">Grado</label>
-                                <select id="progreso-sec-grado" class="input-style" onchange="cargarSeccionesProgresoSec()" disabled>
-                                    <option value="">Seleccione...</option>
-                                </select>
-                            </div>
-                            <div class="input-wrapper">
-                                <label style="font-weight: 700; font-size: 0.82rem; color: #475569;">Sección Aula</label>
-                                <select id="progreso-sec-seccion" class="input-style" disabled>
-                                    <option value="">Seleccione...</option>
-                                </select>
+                        <!-- Barra de sub-pestañas dentro de Informes por Sección -->
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+                            <button type="button" id="btn-subtab-sec-boletas" onclick="cambiarSubTabSeccion('boletas')" style="background: #29438F; color: #ffffff; border: none; border-radius: 8px; padding: 8px 14px; font-size: 0.84rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                <span class="material-symbols-outlined" style="font-size: 18px;">description</span>
+                                Informes de Progreso (PDF)
+                            </button>
+                            <button type="button" id="btn-subtab-sec-situacion" onclick="cambiarSubTabSeccion('situacion')" style="background: #f1f5f9; color: #475569; border: none; border-radius: 8px; padding: 8px 14px; font-size: 0.84rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                <span class="material-symbols-outlined" style="font-size: 18px;">assignment_turned_in</span>
+                                Situación Final
+                            </button>
+                        </div>
+
+                        <!-- SUB-PESTAÑA 1: EMISIÓN MASIVA DE INFORMES POR SECCIÓN (EXISTENTE) -->
+                        <div id="subpanel-sec-boletas">
+                            <div class="card" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+                                <h4 style="margin: 0 0 14px 0; color: #1e293b; font-size: 1rem;">Emisión Masiva de Informes de Progreso por Sección</h4>
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end;">
+                                    <div>
+                                        <label style="display: block; font-size: 0.75rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Nivel</label>
+                                        <select id="progreso-sec-nivel" class="input-style" onchange="cargarGradosProgresoSec()">
+                                            <option value="">Seleccione...</option>
+                                            <option value="Primaria">Primaria</option>
+                                            <option value="Secundaria">Secundaria</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 0.75rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Grado</label>
+                                        <select id="progreso-sec-grado" class="input-style" onchange="cargarSeccionesProgresoSec()" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 0.75rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Sección</label>
+                                        <select id="progreso-sec-seccion" class="input-style" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <button type="button" class="btn-primary" onclick="generarInformeProgresoSeccionPDF()" style="width: 100%; height: 40px; background: #29438F; border-color: #29438F; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">picture_as_pdf</span>
+                                            Generar PDF de Sección
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <div style="text-align: center; padding: 20px 0;">
-                            <button type="button" class="btn-primary" onclick="generarInformeProgresoSeccionPDF()" style="height: 50px; padding: 0 35px; font-weight: bold; background-color: #0284c7; border-color: #0284c7; font-size: 1rem; border-radius: 10px; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.2);">
-                                <span class="material-symbols-outlined" style="font-size: 24px;">picture_as_pdf</span> Compilar e Imprimir Informes PDF
-                            </button>
+
+                        <!-- SUB-PESTAÑA 2: SITUACIÓN FINAL DE ESTUDIANTES -->
+                        <div id="subpanel-sec-situacion" style="display: none;">
+                            <div class="card" style="padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+                                    <div>
+                                        <h4 style="margin: 0; color: #1e293b; font-size: 1rem;">Cuadro de Situación Final por Sección</h4>
+                                        <p style="margin: 2px 0 0 0; font-size: 0.8rem; color: #64748b;">Evaluación al cierre del IV Bimestre según normativa EBR vigente (MINEDU)</p>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                        <span id="sit-sec-periodo-badge" style="background: #eff6ff; color: #1e3a8a; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">
+                                            Periodo: IV Bimestre
+                                        </span>
+                                        <button type="button" id="btn-imprimir-situacion-final" onclick="imprimirSituacionFinalPDF()" style="display: none; height: 36px; padding: 0 14px; background: #dc2626; color: #ffffff; border: none; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; align-items: center; gap: 6px;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">picture_as_pdf</span>
+                                            Descargar PDF
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Filtros en cascada -->
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; background: #f8fafc; padding: 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 16px; align-items: end;">
+                                    <div>
+                                        <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Año Académico</label>
+                                        <select id="sit-sec-anio" class="input-style" onchange="onCambiarAnioSituacionFinal()" style="height: 38px; font-weight: 600;">
+                                            <option value="">Cargando años...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Nivel</label>
+                                        <select id="sit-sec-nivel" class="input-style" onchange="onCambiarNivelSituacionFinal()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Grado</label>
+                                        <select id="sit-sec-grado" class="input-style" onchange="onCambiarGradoSituacionFinal()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #475569; margin-bottom: 4px; text-transform: uppercase;">Sección</label>
+                                        <select id="sit-sec-seccion" class="input-style" onchange="limpiarTablaSituacionFinal()" style="height: 38px; font-weight: 600;" disabled>
+                                            <option value="">Seleccione...</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <button type="button" class="btn-primary" onclick="generarTablaSituacionFinal()" style="width: 100%; height: 38px; background: #29438F; border-color: #29438F; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700;">
+                                            <span class="material-symbols-outlined" style="font-size: 18px;">search</span>
+                                            Consultar
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Estado inicial vacío -->
+                                <div id="sit-sec-empty-state" style="text-align: center; padding: 30px 16px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px; color: #64748b; font-size: 0.86rem; font-weight: 600;">
+                                    Seleccione el Año Académico, Nivel, Grado y Sección, luego presione <strong>Consultar</strong> para visualizar la Situación Final.
+                                </div>
+
+                                <!-- Contenedor de resultados -->
+                                <div id="sit-sec-tabla-contenedor" style="display: none;">
+                                    <div id="sit-sec-resumen-bar" style="margin-bottom: 12px;"></div>
+                                    <div style="overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px;">
+                                        <table style="width: 100%; border-collapse: collapse; font-size: 0.84rem; text-align: left;">
+                                            <thead id="thead-sit-sec"></thead>
+                                            <tbody id="tbody-sit-sec"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
